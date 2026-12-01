@@ -50,6 +50,7 @@ export const MONITOR_ROUTES = {
   /** Digital twin selected on one UAV and following it (the UAV card mini map links here). */
   dashboardDrone: (droneId: string) => `/monitor/dashboard/map/${encodeURIComponent(droneId)}`,
   dashboardHistory: "/monitor/dashboard/history",
+  replay: "/monitor/dashboard/replay",
 };
 
 export const ROLE_HOME: Record<Role, string> = {
@@ -129,6 +130,7 @@ export const MONITOR = {
   tabs: [
     { key: "fleet", label: "Fleet", icon: "drone", href: "/monitor/dashboard", alsoUnder: [] },
     { key: "map", label: "Digital twin", icon: "map", href: "/monitor/dashboard/map", alsoUnder: ["/monitor/dashboard/map"] },
+    { key: "replay", label: "Research Replay", icon: "play", href: MONITOR_ROUTES.replay, alsoUnder: [] },
     { key: "reports", label: "Reports", icon: "list", href: "/monitor", alsoUnder: ["/monitor/reports", "/monitor/flight-plans"] },
     { key: "simulator", label: "Simulator", icon: "play", href: "/monitor/dashboard/simulator", alsoUnder: [] },
     { key: "history", label: "History", icon: "history", href: "/monitor/dashboard/history", alsoUnder: [] },
@@ -146,6 +148,26 @@ export const MONITOR = {
   /** "In mission" / "Idle" chip dot on the dashboard. */
   inMissionColors: { active: "#16a34a", idle: "#94a3b8" },
 };
+
+// ---------------------------------------------------------------- research replay
+export const REPLAY = {
+  fixtureUrl: "/replays/district-1-dispatch.json",
+  speed: 15,
+  frameIntervalMs: 50,
+  timelineStepS: 0.1,
+  mapZoom: 14,
+  uavColors: ["#2563eb", "#0f766e", "#7c3aed"],
+  featuredPinColor: "#c2410c",
+  phaseLabels: {
+    idle: "At base",
+    climb: "Taking off",
+    outbound: "Outbound",
+    survey: "Surveying",
+    descent: "Landing",
+    return: "Returning",
+    swap: "Battery swap",
+  },
+} as const;
 
 // ---------------------------------------------------------------- map
 export const MAP = {

@@ -340,7 +340,13 @@ class EdgeWorkerConfig:
 @dataclass(frozen=True)
 class ApiConfig:
     database_url: str = _env("DATABASE_URL", f"sqlite:///{ROOT / 'data' / 'app.db'}")
-    cors_origins: tuple[str, ...] = tuple(_env("CORS_ORIGINS", "http://localhost:3000").split(","))
+    cors_origins: tuple[str, ...] = tuple(
+        _env(
+            "CORS_ORIGINS",
+            "http://localhost:3000,http://127.0.0.1:3000,"
+            "http://localhost:3001,http://127.0.0.1:3001",
+        ).split(",")
+    )
     host: str = "0.0.0.0"
     port: int = 8000
     max_upload_mb: int = 10

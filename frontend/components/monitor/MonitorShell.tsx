@@ -21,8 +21,10 @@ const isActive = (tab: Tab, pathname: string) =>
 
 export default function MonitorShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  // /fleet is only needed by the dashboard tabs; the other pages do their own requests.
-  const pollFleet = pathname === MONITOR_ROUTES.fleet || pathname.startsWith(`${MONITOR_ROUTES.fleet}/`);
+  // The replay reads its static fixture and does not need live fleet data.
+  const pollFleet =
+    pathname !== MONITOR_ROUTES.replay &&
+    (pathname === MONITOR_ROUTES.fleet || pathname.startsWith(`${MONITOR_ROUTES.fleet}/`));
 
   return (
     <FleetProvider enabled={pollFleet}>

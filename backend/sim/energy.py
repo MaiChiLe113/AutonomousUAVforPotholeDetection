@@ -15,6 +15,8 @@ from typing import Any
 from config import ENERGY, EnergyConfig
 
 EARTH_RADIUS_M = 6_371_000.0
+GRAVITY_MPS2 = 9.80665
+PROPULSION_EFFICIENCY = 0.65  # combined motor/ESC/propeller efficiency for climb potential work
 
 _CRUISE_PHASES = ("outbound", "return")
 _HOVER_PHASES = ("climb", "survey", "descent")
@@ -101,11 +103,49 @@ def phase_speed_mps(phase: str, cfg: EnergyConfig = ENERGY) -> float:
     return speed
 
 
+def phase_power_watts(phase: str, speed_mps: float | None = None, cfg: EnergyConfig = ENERGY) -> float:
+    """Physics-grounded multirotor electrical power (Watts, before safety factor) anchored to Mavic 3E specs.
+
+    - Hover power P_hover = E_bat / (t_hover_h) (~121.6 W for 77 Wh / 38 min).
+    - Cruise power P_cruise = E_bat / (t_cruise_h) (~102.7 W at 9 m/s, capturing translational lift).
+    - Survey speed (5 m/s) smoothly interpolates hover -> cruise power; speeds above cruise incur
+      cubic parasitic drag penalty.
+    - Climb adds gravitational potential power m*g*v_c / eta_prop; controlled descent modestly
+      reduces power relative to hover.
+    """
+    p_hover = cfg.battery_capacity_wh / (cfg.hover_endurance_min / 60.0)
+    p_cruise = cfg.battery_capacity_wh / (cfg.cruise_endurance_min / 60.0)
+    if phase == "hover":
+        return p_hover
+    v = phase_speed_mps(phase, cfg) if speed_mps is None else float(speed_mps)
+
+    if phase == "climb":
+        return p_hover + (cfg.mass_kg * GRAVITY_MPS2 * v) / PROPULSION_EFFICIENCY
+    if phase == "descent":
+        return max(0.75 * p_hover, p_hover - 0.5 * cfg.mass_kg * GRAVITY_MPS2 * v)
+    if phase in ("outbound", "return", "survey"):
+        v_opt = max(1.0, cfg.cruise_speed_mps)
+        if v <= v_opt:
+            # Translational lift curve from hover (v=0) to optimal cruise (v=v_opt).
+            frac = min(1.0, max(0.0, v / v_opt))
+            return p_hover - (p_hover - p_cruise) * math.sin(frac * math.pi / 2.0)
+        # Cubic parasitic drag growth above optimal cruise speed.
+        dv = v - v_opt
+        return p_cruise + 0.08 * (dv**3) + 1.2 * dv
+    raise ValueError(f"unknown flight phase {phase!r}")
+
+
 def phase_drain_pct_per_s(phase: str, cfg: EnergyConfig = ENERGY) -> float:
     """Battery drain rate (% per simulated second) including `cfg.safety_factor`."""
+    if cfg.power_model == "multirotor":
+        watts = phase_power_watts(phase, cfg=cfg)
+        return (watts / (cfg.battery_capacity_wh * 3600.0)) * 100.0 * cfg.safety_factor
+
     if phase in _CRUISE_PHASES:
         endurance_min = cfg.cruise_endurance_min
     elif phase in _HOVER_PHASES:
+        endurance_min = cfg.hover_endurance_min
+    elif phase == "hover":
         endurance_min = cfg.hover_endurance_min
     else:
         raise ValueError(f"unknown flight phase {phase!r}")
@@ -205,22 +245,42 @@ def estimate(
     *,
     start_pos: tuple[float, float] | tuple[float, float, float] | None = None,
     cfg: EnergyConfig = ENERGY,
+    extra_survey_dwell_s: float = 0.0,
+    max_survey_waypoints_per_stop: int | None = None,
 ) -> RouteEstimate:
     """Estimate simulated flight duration, battery usage, and timed legs for `route`.
 
     Supports both ground-start routes (first waypoint `action == "takeoff"`, climbing from `alt=0`)
     and airborne routes for chained missions (starting from `start_pos` or `route[0]` at altitude).
+    When `max_survey_waypoints_per_stop` is set, models early-exit survey orbits terminating after
+    that many waypoints per stop. `extra_survey_dwell_s` adds pure hover dwell (e.g., shared-gateway
+    inference + queueing wait) charged at hover drain rate.
     """
     if not route:
         raise ValueError("route is empty")
 
+    if max_survey_waypoints_per_stop is not None and max_survey_waypoints_per_stop > 0:
+        trimmed: list[dict] = []
+        run_count = 0
+        for wp in route:
+            if wp.get("action") == "survey":
+                run_count += 1
+                if run_count <= max_survey_waypoints_per_stop:
+                    trimmed.append(wp)
+            else:
+                run_count = 0
+                trimmed.append(wp)
+        effective_route = trimmed or route
+    else:
+        effective_route = route
+
     last_survey = next(
-        (i for i in range(len(route) - 1, -1, -1) if route[i].get("action") == "survey"),
+        (i for i in range(len(effective_route) - 1, -1, -1) if effective_route[i].get("action") == "survey"),
         None,
     )
     raw: list[tuple[tuple[float, float, float], tuple[float, float, float], int, str]] = []
-    prev = _initial_point(route, start_pos)
-    for i, wp in enumerate(route):
+    prev = _initial_point(effective_route, start_pos)
+    for i, wp in enumerate(effective_route):
         action = wp.get("action", "fly")
         point = (float(wp["lat"]), float(wp["lon"]), float(wp["alt"]))
         horiz_d = haversine_m(prev[:2], point[:2])
@@ -228,8 +288,8 @@ def estimate(
         raw.append((prev, point, i, phase))
         prev = point
 
-    if route[-1].get("action") == "land" and prev[2] > 0:
-        raw.append((prev, (prev[0], prev[1], 0.0), len(route) - 1, "descent"))
+    if effective_route[-1].get("action") == "land" and prev[2] > 0:
+        raw.append((prev, (prev[0], prev[1], 0.0), len(effective_route) - 1, "descent"))
 
     horiz = [haversine_m(s[:2], e[:2]) for s, e, _, _ in raw]
     moving = [bearing_deg(s[:2], e[:2]) for (s, e, _, _), h in zip(raw, horiz, strict=True) if h > 0]
@@ -239,16 +299,27 @@ def estimate(
         heading = bearing_deg(s[:2], e[:2]) if h > 0 else heading
         headings.append(heading)
 
+    n_survey_legs = sum(1 for _, _, _, ph in raw if ph == "survey")
+    extra_per_survey = (
+        extra_survey_dwell_s / n_survey_legs if (extra_survey_dwell_s > 0 and n_survey_legs > 0) else 0.0
+    )
+    hover_drain = phase_drain_pct_per_s("hover", cfg)
+
     legs: list[TimedLeg] = []
     t = 0.0
     cum_bat = 0.0
     start_bat = float(start_battery_pct)
     for (start, end, index, phase), h, hdg in zip(raw, horiz, headings, strict=True):
         length_m = math.hypot(h, end[2] - start[2])
-        dt = length_m / phase_speed_mps(phase, cfg)
-        if phase == "survey" and cfg.survey_dwell_s > 0:
-            dt += cfg.survey_dwell_s
-        leg_bat = dt * phase_drain_pct_per_s(phase, cfg)
+        flight_dt = length_m / phase_speed_mps(phase, cfg)
+        dwell_dt = 0.0
+        if phase == "survey":
+            if cfg.survey_dwell_s > 0:
+                dwell_dt += cfg.survey_dwell_s
+            if extra_per_survey > 0:
+                dwell_dt += extra_per_survey
+        dt = flight_dt + dwell_dt
+        leg_bat = flight_dt * phase_drain_pct_per_s(phase, cfg) + dwell_dt * hover_drain
         raw_b0 = start_bat - cum_bat
         raw_b1 = raw_b0 - leg_bat
         b0 = min(100.0, max(0.0, raw_b0))

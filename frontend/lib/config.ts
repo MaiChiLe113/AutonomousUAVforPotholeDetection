@@ -34,6 +34,7 @@ export const MONITOR_ROUTES = {
   /** Live dashboard of one mission, or the active missions list without an id. */
   dashboard: (missionId?: number | string | null) =>
     missionId == null ? "/monitor/dashboard" : `/monitor/dashboard?mission=${missionId}`,
+  replay: "/monitor/dashboard/replay",
 };
 
 export const ROLE_HOME: Record<Role, string> = {
@@ -109,6 +110,26 @@ export const MONITOR = {
   /** "In mission" / "Idle" chip dot on the dashboard. */
   inMissionColors: { active: "#16a34a", idle: "#94a3b8" },
 };
+
+// ---------------------------------------------------------------- research replay
+export const REPLAY = {
+  fixtureUrl: "/replays/district-1-dispatch.json",
+  speed: 15,
+  frameIntervalMs: 50,
+  timelineStepS: 0.1,
+  mapZoom: 14,
+  uavColors: ["#2563eb", "#0f766e", "#7c3aed"],
+  featuredPinColor: "#c2410c",
+  phaseLabels: {
+    idle: "At base",
+    climb: "Taking off",
+    outbound: "Outbound",
+    survey: "Surveying",
+    descent: "Landing",
+    return: "Returning",
+    swap: "Battery swap",
+  },
+} as const;
 
 // ---------------------------------------------------------------- map
 export const MAP = {

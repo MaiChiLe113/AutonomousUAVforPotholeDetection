@@ -1,0 +1,3242 @@
+{
+  "schema_version": 1,
+  "scenario_id": "district-1-dispatch",
+  "seed": 100,
+  "district": "District 1, Ho Chi Minh City",
+  "base": {
+    "lat": 10.7769,
+    "lon": 106.7009,
+    "altitude_m": 0.0,
+    "battery_pct": 100.0
+  },
+  "service_radius_m": 2000.0,
+  "return_reserve_pct": 25.0,
+  "swap_threshold_pct": 60.0,
+  "gateway": {
+    "mode": "simulated",
+    "fixed_imgsz": null,
+    "use_thermal_gov": true,
+    "use_queue_gov": null,
+    "use_early_exit": true,
+    "use_thread_cap": true
+  },
+  "featured_report_id": 4,
+  "reports": [
+    {
+      "report_id": 1,
+      "arrival_s": 0.0,
+      "lat": 10.7769,
+      "lon": 106.7054773
+    },
+    {
+      "report_id": 2,
+      "arrival_s": 0.0,
+      "lat": 10.7869473,
+      "lon": 106.6906718
+    },
+    {
+      "report_id": 3,
+      "arrival_s": 0.0,
+      "lat": 10.7635329,
+      "lon": 106.6945552
+    },
+    {
+      "report_id": 4,
+      "arrival_s": 113.0,
+      "lat": 10.7784665,
+      "lon": 106.704847
+    },
+    {
+      "report_id": 5,
+      "arrival_s": 215.0,
+      "lat": 10.7919533,
+      "lon": 106.7058792
+    },
+    {
+      "report_id": 6,
+      "arrival_s": 220.0,
+      "lat": 10.7731772,
+      "lon": 106.6844873
+    },
+    {
+      "report_id": 7,
+      "arrival_s": 224.0,
+      "lat": 10.7690306,
+      "lon": 106.714774
+    },
+    {
+      "report_id": 8,
+      "arrival_s": 228.0,
+      "lat": 10.7904636,
+      "lon": 106.6958744
+    },
+    {
+      "report_id": 9,
+      "arrival_s": 232.0,
+      "lat": 10.7848362,
+      "lon": 106.7148936
+    },
+    {
+      "report_id": 10,
+      "arrival_s": 236.0,
+      "lat": 10.7606223,
+      "lon": 106.7009
+    }
+  ],
+  "duration_s": 1203.8,
+  "runs": [
+    {
+      "policy_id": "SSI-Auction+EE+GW",
+      "label": "Base-waiting auction",
+      "metrics": {
+        "reports_served": 10,
+        "featured_report_wait_s": 118.2369,
+        "mean_survey_wait_s": 296.8875,
+        "battery_swaps": 2
+      },
+      "missions": [
+        {
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1,
+          "launch_mode": "base",
+          "dispatch_s": 0.0,
+          "survey_start_s": 65.5551,
+          "survey_complete_s": 103.95,
+          "landed_s": 169.57,
+          "projected_landing_battery_pct": 91.69
+        },
+        {
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2,
+          "launch_mode": "base",
+          "dispatch_s": 0.0,
+          "survey_start_s": 185.5553,
+          "survey_complete_s": 197.36,
+          "landed_s": 384.89,
+          "projected_landing_battery_pct": 81.82
+        },
+        {
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3,
+          "launch_mode": "base",
+          "dispatch_s": 0.0,
+          "survey_start_s": 192.2225,
+          "survey_complete_s": 204.03,
+          "landed_s": 398.23,
+          "projected_landing_battery_pct": 81.2
+        },
+        {
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4,
+          "launch_mode": "base",
+          "dispatch_s": 169.57,
+          "survey_start_s": 231.2369,
+          "survey_complete_s": 243.04,
+          "landed_s": null,
+          "projected_landing_battery_pct": 84.99
+        },
+        {
+          "mission_id": 5,
+          "drone_id": "sim-uav-1",
+          "report_id": 9,
+          "launch_mode": "chained",
+          "dispatch_s": 243.04,
+          "survey_start_s": 386.6233,
+          "survey_complete_s": 398.43,
+          "landed_s": null,
+          "projected_landing_battery_pct": 71.06
+        },
+        {
+          "mission_id": 6,
+          "drone_id": "sim-uav-2",
+          "report_id": 8,
+          "launch_mode": "base",
+          "dispatch_s": 384.89,
+          "survey_start_s": 573.2234,
+          "survey_complete_s": 590.35,
+          "landed_s": null,
+          "projected_landing_battery_pct": 63.21
+        },
+        {
+          "mission_id": 7,
+          "drone_id": "sim-uav-3",
+          "report_id": 7,
+          "launch_mode": "base",
+          "dispatch_s": 398.23,
+          "survey_start_s": 602.675,
+          "survey_complete_s": 614.48,
+          "landed_s": null,
+          "projected_landing_battery_pct": 61.28
+        },
+        {
+          "mission_id": 8,
+          "drone_id": "sim-uav-1",
+          "report_id": 5,
+          "launch_mode": "chained",
+          "dispatch_s": 398.43,
+          "survey_start_s": 541.2598,
+          "survey_complete_s": 558.39,
+          "landed_s": 766.55,
+          "projected_landing_battery_pct": 63.59
+        },
+        {
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6,
+          "launch_mode": "chained",
+          "dispatch_s": 590.35,
+          "survey_start_s": 846.9607,
+          "survey_complete_s": 869.4,
+          "landed_s": 1083.8,
+          "projected_landing_battery_pct": 49.01
+        },
+        {
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10,
+          "launch_mode": "chained",
+          "dispatch_s": 614.48,
+          "survey_start_s": 811.5627,
+          "survey_complete_s": 823.37,
+          "landed_s": 1033.82,
+          "projected_landing_battery_pct": 51.38
+        }
+      ],
+      "events": [
+        {
+          "t_s": 0.0,
+          "type": "report_queued",
+          "report_id": 1
+        },
+        {
+          "t_s": 0.0,
+          "type": "report_queued",
+          "report_id": 2
+        },
+        {
+          "t_s": 0.0,
+          "type": "report_queued",
+          "report_id": 3
+        },
+        {
+          "t_s": 0.0,
+          "type": "dispatched",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 0.0,
+          "type": "dispatched",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 0.0,
+          "type": "dispatched",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 65.5551,
+          "type": "survey_started",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 103.95,
+          "type": "survey_completed",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 103.95,
+          "type": "return_started",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 113.0,
+          "type": "report_queued",
+          "report_id": 4
+        },
+        {
+          "t_s": 169.57,
+          "type": "landed",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 169.57,
+          "type": "dispatched",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 185.5553,
+          "type": "survey_started",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 192.2225,
+          "type": "survey_started",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 197.36,
+          "type": "survey_completed",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 197.36,
+          "type": "return_started",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 204.03,
+          "type": "survey_completed",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 204.03,
+          "type": "return_started",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 215.0,
+          "type": "report_queued",
+          "report_id": 5
+        },
+        {
+          "t_s": 220.0,
+          "type": "report_queued",
+          "report_id": 6
+        },
+        {
+          "t_s": 224.0,
+          "type": "report_queued",
+          "report_id": 7
+        },
+        {
+          "t_s": 228.0,
+          "type": "report_queued",
+          "report_id": 8
+        },
+        {
+          "t_s": 231.2369,
+          "type": "survey_started",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 232.0,
+          "type": "report_queued",
+          "report_id": 9
+        },
+        {
+          "t_s": 236.0,
+          "type": "report_queued",
+          "report_id": 10
+        },
+        {
+          "t_s": 243.04,
+          "type": "survey_completed",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 243.04,
+          "type": "chained",
+          "mission_id": 5,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 384.89,
+          "type": "landed",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 384.89,
+          "type": "dispatched",
+          "mission_id": 6,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 386.6233,
+          "type": "survey_started",
+          "mission_id": 5,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 398.23,
+          "type": "landed",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 398.23,
+          "type": "dispatched",
+          "mission_id": 7,
+          "drone_id": "sim-uav-3",
+          "report_id": 7
+        },
+        {
+          "t_s": 398.43,
+          "type": "survey_completed",
+          "mission_id": 5,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 398.43,
+          "type": "chained",
+          "mission_id": 8,
+          "drone_id": "sim-uav-1",
+          "report_id": 5
+        },
+        {
+          "t_s": 541.2598,
+          "type": "survey_started",
+          "mission_id": 8,
+          "drone_id": "sim-uav-1",
+          "report_id": 5
+        },
+        {
+          "t_s": 558.39,
+          "type": "survey_completed",
+          "mission_id": 8,
+          "drone_id": "sim-uav-1",
+          "report_id": 5
+        },
+        {
+          "t_s": 558.39,
+          "type": "return_started",
+          "mission_id": 8,
+          "drone_id": "sim-uav-1",
+          "report_id": 5
+        },
+        {
+          "t_s": 573.2234,
+          "type": "survey_started",
+          "mission_id": 6,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 590.35,
+          "type": "survey_completed",
+          "mission_id": 6,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 590.35,
+          "type": "chained",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6
+        },
+        {
+          "t_s": 602.675,
+          "type": "survey_started",
+          "mission_id": 7,
+          "drone_id": "sim-uav-3",
+          "report_id": 7
+        },
+        {
+          "t_s": 614.48,
+          "type": "survey_completed",
+          "mission_id": 7,
+          "drone_id": "sim-uav-3",
+          "report_id": 7
+        },
+        {
+          "t_s": 614.48,
+          "type": "chained",
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 766.55,
+          "type": "landed",
+          "mission_id": 8,
+          "drone_id": "sim-uav-1",
+          "report_id": 5
+        },
+        {
+          "t_s": 811.5627,
+          "type": "survey_started",
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 823.37,
+          "type": "survey_completed",
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 823.37,
+          "type": "return_started",
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 846.9607,
+          "type": "survey_started",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6
+        },
+        {
+          "t_s": 869.4,
+          "type": "survey_completed",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6
+        },
+        {
+          "t_s": 869.4,
+          "type": "return_started",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6
+        },
+        {
+          "t_s": 1033.82,
+          "type": "landed",
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 1033.82,
+          "type": "swap_started",
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 1083.8,
+          "type": "landed",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6
+        },
+        {
+          "t_s": 1083.8,
+          "type": "swap_started",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6
+        },
+        {
+          "t_s": 1153.82,
+          "type": "swap_completed",
+          "mission_id": 10,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 1203.8,
+          "type": "swap_completed",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 6
+        }
+      ],
+      "tracks": {
+        "sim-uav-1": [
+          {
+            "mission_id": 1,
+            "phase": "climb",
+            "start_s": 0.0,
+            "end_s": 10.0,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "heading_deg": 90.0
+          },
+          {
+            "mission_id": 1,
+            "phase": "outbound",
+            "start_s": 10.0,
+            "end_s": 65.5551,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 96.67
+            },
+            "heading_deg": 90.0
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 65.5551,
+            "end_s": 72.0458,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 96.67
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7057062,
+              "altitude_m": 30.0,
+              "battery_pct": 96.34
+            },
+            "heading_deg": 90.0
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 72.0458,
+            "end_s": 77.3636,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7057062,
+              "altitude_m": 30.0,
+              "battery_pct": 96.34
+            },
+            "end": {
+              "lat": 10.776741,
+              "lon": 106.7056391,
+              "altitude_m": 30.0,
+              "battery_pct": 96.08
+            },
+            "heading_deg": 202.52
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 77.3636,
+            "end_s": 82.6793,
+            "start": {
+              "lat": 10.776741,
+              "lon": 106.7056391,
+              "altitude_m": 30.0,
+              "battery_pct": 96.08
+            },
+            "end": {
+              "lat": 10.7766752,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 95.81
+            },
+            "heading_deg": 247.51
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 82.6793,
+            "end_s": 87.9951,
+            "start": {
+              "lat": 10.7766752,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 95.81
+            },
+            "end": {
+              "lat": 10.776741,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.54
+            },
+            "heading_deg": 292.49
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 87.9951,
+            "end_s": 93.3129,
+            "start": {
+              "lat": 10.776741,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.54
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7052484,
+              "altitude_m": 30.0,
+              "battery_pct": 95.28
+            },
+            "heading_deg": 337.48
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 93.3129,
+            "end_s": 98.6307,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7052484,
+              "altitude_m": 30.0,
+              "battery_pct": 95.28
+            },
+            "end": {
+              "lat": 10.777059,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.01
+            },
+            "heading_deg": 22.52
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 98.6307,
+            "end_s": 103.95,
+            "start": {
+              "lat": 10.777059,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.01
+            },
+            "end": {
+              "lat": 10.7771248,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 94.74
+            },
+            "heading_deg": 67.51
+          },
+          {
+            "mission_id": 1,
+            "phase": "return",
+            "start_s": 103.95,
+            "end_s": 159.5744,
+            "start": {
+              "lat": 10.7771248,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 94.74
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 92.16
+            },
+            "heading_deg": 267.14
+          },
+          {
+            "mission_id": 1,
+            "phase": "return",
+            "start_s": 159.5744,
+            "end_s": 169.57,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 92.16
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 91.69
+            },
+            "heading_deg": 267.14
+          },
+          {
+            "mission_id": 4,
+            "phase": "climb",
+            "start_s": 169.57,
+            "end_s": 179.57,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 91.69
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 90.93
+            },
+            "heading_deg": 68.0
+          },
+          {
+            "mission_id": 4,
+            "phase": "outbound",
+            "start_s": 179.57,
+            "end_s": 231.2369,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 90.93
+            },
+            "end": {
+              "lat": 10.7784665,
+              "lon": 106.704847,
+              "altitude_m": 30.0,
+              "battery_pct": 88.54
+            },
+            "heading_deg": 68.0
+          },
+          {
+            "mission_id": 4,
+            "phase": "survey",
+            "start_s": 231.2369,
+            "end_s": 237.7266,
+            "start": {
+              "lat": 10.7784665,
+              "lon": 106.704847,
+              "altitude_m": 30.0,
+              "battery_pct": 88.54
+            },
+            "end": {
+              "lat": 10.7785507,
+              "lon": 106.7050592,
+              "altitude_m": 30.0,
+              "battery_pct": 88.21
+            },
+            "heading_deg": 68.01
+          },
+          {
+            "mission_id": 4,
+            "phase": "survey",
+            "start_s": 237.7266,
+            "end_s": 243.04,
+            "start": {
+              "lat": 10.7785507,
+              "lon": 106.7050592,
+              "altitude_m": 30.0,
+              "battery_pct": 88.21
+            },
+            "end": {
+              "lat": 10.7783787,
+              "lon": 106.7050577,
+              "altitude_m": 30.0,
+              "battery_pct": 87.95
+            },
+            "heading_deg": 180.49
+          },
+          {
+            "mission_id": 5,
+            "phase": "outbound",
+            "start_s": 243.04,
+            "end_s": 386.6233,
+            "start": {
+              "lat": 10.7783787,
+              "lon": 106.7050577,
+              "altitude_m": 30.0,
+              "battery_pct": 87.95
+            },
+            "end": {
+              "lat": 10.7848362,
+              "lon": 106.7148936,
+              "altitude_m": 30.0,
+              "battery_pct": 81.3
+            },
+            "heading_deg": 56.24
+          },
+          {
+            "mission_id": 5,
+            "phase": "survey",
+            "start_s": 386.6233,
+            "end_s": 393.1131,
+            "start": {
+              "lat": 10.7848362,
+              "lon": 106.7148936,
+              "altitude_m": 30.0,
+              "battery_pct": 81.3
+            },
+            "end": {
+              "lat": 10.7849611,
+              "lon": 106.7150839,
+              "altitude_m": 30.0,
+              "battery_pct": 80.98
+            },
+            "heading_deg": 56.25
+          },
+          {
+            "mission_id": 5,
+            "phase": "survey",
+            "start_s": 393.1131,
+            "end_s": 398.43,
+            "start": {
+              "lat": 10.7849611,
+              "lon": 106.7150839,
+              "altitude_m": 30.0,
+              "battery_pct": 80.98
+            },
+            "end": {
+              "lat": 10.7847924,
+              "lon": 106.7151181,
+              "altitude_m": 30.0,
+              "battery_pct": 80.71
+            },
+            "heading_deg": 168.74
+          },
+          {
+            "mission_id": 8,
+            "phase": "outbound",
+            "start_s": 398.43,
+            "end_s": 541.2598,
+            "start": {
+              "lat": 10.7847924,
+              "lon": 106.7151181,
+              "altitude_m": 30.0,
+              "battery_pct": 80.71
+            },
+            "end": {
+              "lat": 10.7919533,
+              "lon": 106.7058792,
+              "altitude_m": 30.0,
+              "battery_pct": 74.1
+            },
+            "heading_deg": 308.28
+          },
+          {
+            "mission_id": 8,
+            "phase": "survey",
+            "start_s": 541.2598,
+            "end_s": 547.7506,
+            "start": {
+              "lat": 10.7919533,
+              "lon": 106.7058792,
+              "altitude_m": 30.0,
+              "battery_pct": 74.1
+            },
+            "end": {
+              "lat": 10.7920926,
+              "lon": 106.7056995,
+              "altitude_m": 30.0,
+              "battery_pct": 73.77
+            },
+            "heading_deg": 308.28
+          },
+          {
+            "mission_id": 8,
+            "phase": "survey",
+            "start_s": 547.7506,
+            "end_s": 553.0677,
+            "start": {
+              "lat": 10.7920926,
+              "lon": 106.7056995,
+              "altitude_m": 30.0,
+              "battery_pct": 73.77
+            },
+            "end": {
+              "lat": 10.7921766,
+              "lon": 106.7058524,
+              "altitude_m": 30.0,
+              "battery_pct": 73.51
+            },
+            "heading_deg": 60.78
+          },
+          {
+            "mission_id": 8,
+            "phase": "survey",
+            "start_s": 553.0677,
+            "end_s": 558.39,
+            "start": {
+              "lat": 10.7921766,
+              "lon": 106.7058524,
+              "altitude_m": 30.0,
+              "battery_pct": 73.51
+            },
+            "end": {
+              "lat": 10.7921298,
+              "lon": 106.706021,
+              "altitude_m": 30.0,
+              "battery_pct": 73.24
+            },
+            "heading_deg": 105.78
+          },
+          {
+            "mission_id": 8,
+            "phase": "return",
+            "start_s": 558.39,
+            "end_s": 756.5532,
+            "start": {
+              "lat": 10.7921298,
+              "lon": 106.706021,
+              "altitude_m": 30.0,
+              "battery_pct": 73.24
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 64.07
+            },
+            "heading_deg": 198.28
+          },
+          {
+            "mission_id": 8,
+            "phase": "return",
+            "start_s": 756.5532,
+            "end_s": 766.55,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 64.07
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 63.59
+            },
+            "heading_deg": 198.28
+          }
+        ],
+        "sim-uav-2": [
+          {
+            "mission_id": 2,
+            "phase": "climb",
+            "start_s": 0.0,
+            "end_s": 10.0,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "heading_deg": 315.0
+          },
+          {
+            "mission_id": 2,
+            "phase": "outbound",
+            "start_s": 10.0,
+            "end_s": 185.5553,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "end": {
+              "lat": 10.7869473,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 91.11
+            },
+            "heading_deg": 315.0
+          },
+          {
+            "mission_id": 2,
+            "phase": "survey",
+            "start_s": 185.5553,
+            "end_s": 192.0451,
+            "start": {
+              "lat": 10.7869473,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 91.11
+            },
+            "end": {
+              "lat": 10.7871063,
+              "lon": 106.69051,
+              "altitude_m": 30.0,
+              "battery_pct": 90.79
+            },
+            "heading_deg": 315.01
+          },
+          {
+            "mission_id": 2,
+            "phase": "survey",
+            "start_s": 192.0451,
+            "end_s": 197.36,
+            "start": {
+              "lat": 10.7871063,
+              "lon": 106.69051,
+              "altitude_m": 30.0,
+              "battery_pct": 90.79
+            },
+            "end": {
+              "lat": 10.7871721,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 90.52
+            },
+            "heading_deg": 67.51
+          },
+          {
+            "mission_id": 2,
+            "phase": "return",
+            "start_s": 197.36,
+            "end_s": 374.8901,
+            "start": {
+              "lat": 10.7871721,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 90.52
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 82.3
+            },
+            "heading_deg": 135.63
+          },
+          {
+            "mission_id": 2,
+            "phase": "return",
+            "start_s": 374.8901,
+            "end_s": 384.89,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 82.3
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 81.82
+            },
+            "heading_deg": 135.63
+          },
+          {
+            "mission_id": 6,
+            "phase": "climb",
+            "start_s": 384.89,
+            "end_s": 394.89,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 81.82
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 81.06
+            },
+            "heading_deg": 340.0
+          },
+          {
+            "mission_id": 6,
+            "phase": "outbound",
+            "start_s": 394.89,
+            "end_s": 573.2234,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 81.06
+            },
+            "end": {
+              "lat": 10.7904636,
+              "lon": 106.6958744,
+              "altitude_m": 30.0,
+              "battery_pct": 72.8
+            },
+            "heading_deg": 340.0
+          },
+          {
+            "mission_id": 6,
+            "phase": "survey",
+            "start_s": 573.2234,
+            "end_s": 579.7141,
+            "start": {
+              "lat": 10.7904636,
+              "lon": 106.6958744,
+              "altitude_m": 30.0,
+              "battery_pct": 72.8
+            },
+            "end": {
+              "lat": 10.7906749,
+              "lon": 106.6957961,
+              "altitude_m": 30.0,
+              "battery_pct": 72.48
+            },
+            "heading_deg": 340.0
+          },
+          {
+            "mission_id": 6,
+            "phase": "survey",
+            "start_s": 579.7141,
+            "end_s": 585.0308,
+            "start": {
+              "lat": 10.7906749,
+              "lon": 106.6957961,
+              "altitude_m": 30.0,
+              "battery_pct": 72.48
+            },
+            "end": {
+              "lat": 10.7906674,
+              "lon": 106.6959711,
+              "altitude_m": 30.0,
+              "battery_pct": 72.21
+            },
+            "heading_deg": 92.5
+          },
+          {
+            "mission_id": 6,
+            "phase": "survey",
+            "start_s": 585.0308,
+            "end_s": 590.35,
+            "start": {
+              "lat": 10.7906674,
+              "lon": 106.6959711,
+              "altitude_m": 30.0,
+              "battery_pct": 72.21
+            },
+            "end": {
+              "lat": 10.7905405,
+              "lon": 106.6960895,
+              "altitude_m": 30.0,
+              "battery_pct": 71.95
+            },
+            "heading_deg": 137.49
+          },
+          {
+            "mission_id": 9,
+            "phase": "outbound",
+            "start_s": 590.35,
+            "end_s": 846.9607,
+            "start": {
+              "lat": 10.7905405,
+              "lon": 106.6960895,
+              "altitude_m": 30.0,
+              "battery_pct": 71.95
+            },
+            "end": {
+              "lat": 10.7731772,
+              "lon": 106.6844873,
+              "altitude_m": 30.0,
+              "battery_pct": 60.07
+            },
+            "heading_deg": 213.28
+          },
+          {
+            "mission_id": 9,
+            "phase": "survey",
+            "start_s": 846.9607,
+            "end_s": 853.4516,
+            "start": {
+              "lat": 10.7731772,
+              "lon": 106.6844873,
+              "altitude_m": 30.0,
+              "battery_pct": 60.07
+            },
+            "end": {
+              "lat": 10.7729892,
+              "lon": 106.6843617,
+              "altitude_m": 30.0,
+              "battery_pct": 59.75
+            },
+            "heading_deg": 213.28
+          },
+          {
+            "mission_id": 9,
+            "phase": "survey",
+            "start_s": 853.4516,
+            "end_s": 858.7686,
+            "start": {
+              "lat": 10.7729892,
+              "lon": 106.6843617,
+              "altitude_m": 30.0,
+              "battery_pct": 59.75
+            },
+            "end": {
+              "lat": 10.7731315,
+              "lon": 106.6842632,
+              "altitude_m": 30.0,
+              "battery_pct": 59.48
+            },
+            "heading_deg": 325.78
+          },
+          {
+            "mission_id": 9,
+            "phase": "survey",
+            "start_s": 858.7686,
+            "end_s": 864.0869,
+            "start": {
+              "lat": 10.7731315,
+              "lon": 106.6842632,
+              "altitude_m": 30.0,
+              "battery_pct": 59.48
+            },
+            "end": {
+              "lat": 10.7733006,
+              "lon": 106.684296,
+              "altitude_m": 30.0,
+              "battery_pct": 59.21
+            },
+            "heading_deg": 10.79
+          },
+          {
+            "mission_id": 9,
+            "phase": "survey",
+            "start_s": 864.0869,
+            "end_s": 869.4,
+            "start": {
+              "lat": 10.7733006,
+              "lon": 106.684296,
+              "altitude_m": 30.0,
+              "battery_pct": 59.21
+            },
+            "end": {
+              "lat": 10.7733973,
+              "lon": 106.6844408,
+              "altitude_m": 30.0,
+              "battery_pct": 58.95
+            },
+            "heading_deg": 55.79
+          },
+          {
+            "mission_id": 9,
+            "phase": "return",
+            "start_s": 869.4,
+            "end_s": 1073.8015,
+            "start": {
+              "lat": 10.7733973,
+              "lon": 106.6844408,
+              "altitude_m": 30.0,
+              "battery_pct": 58.95
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 49.49
+            },
+            "heading_deg": 77.78
+          },
+          {
+            "mission_id": 9,
+            "phase": "return",
+            "start_s": 1073.8015,
+            "end_s": 1083.8,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 49.49
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 49.01
+            },
+            "heading_deg": 77.78
+          },
+          {
+            "mission_id": 9,
+            "phase": "swap",
+            "start_s": 1083.8,
+            "end_s": 1203.8,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 49.01
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "heading_deg": 0.0
+          }
+        ],
+        "sim-uav-3": [
+          {
+            "mission_id": 3,
+            "phase": "climb",
+            "start_s": 0.0,
+            "end_s": 10.0,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "heading_deg": 205.0
+          },
+          {
+            "mission_id": 3,
+            "phase": "outbound",
+            "start_s": 10.0,
+            "end_s": 192.2225,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "end": {
+              "lat": 10.7635329,
+              "lon": 106.6945552,
+              "altitude_m": 30.0,
+              "battery_pct": 90.8
+            },
+            "heading_deg": 205.0
+          },
+          {
+            "mission_id": 3,
+            "phase": "survey",
+            "start_s": 192.2225,
+            "end_s": 198.7131,
+            "start": {
+              "lat": 10.7635329,
+              "lon": 106.6945552,
+              "altitude_m": 30.0,
+              "battery_pct": 90.8
+            },
+            "end": {
+              "lat": 10.7633291,
+              "lon": 106.6944585,
+              "altitude_m": 30.0,
+              "battery_pct": 90.48
+            },
+            "heading_deg": 204.99
+          },
+          {
+            "mission_id": 3,
+            "phase": "survey",
+            "start_s": 198.7131,
+            "end_s": 204.03,
+            "start": {
+              "lat": 10.7633291,
+              "lon": 106.6944585,
+              "altitude_m": 30.0,
+              "battery_pct": 90.48
+            },
+            "end": {
+              "lat": 10.763456,
+              "lon": 106.6943401,
+              "altitude_m": 30.0,
+              "battery_pct": 90.21
+            },
+            "heading_deg": 317.49
+          },
+          {
+            "mission_id": 3,
+            "phase": "return",
+            "start_s": 204.03,
+            "end_s": 388.2274,
+            "start": {
+              "lat": 10.763456,
+              "lon": 106.6943401,
+              "altitude_m": 30.0,
+              "battery_pct": 90.21
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 81.68
+            },
+            "heading_deg": 25.61
+          },
+          {
+            "mission_id": 3,
+            "phase": "return",
+            "start_s": 388.2274,
+            "end_s": 398.23,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 81.68
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 81.2
+            },
+            "heading_deg": 25.61
+          },
+          {
+            "mission_id": 7,
+            "phase": "climb",
+            "start_s": 398.23,
+            "end_s": 408.23,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 81.2
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 80.44
+            },
+            "heading_deg": 120.0
+          },
+          {
+            "mission_id": 7,
+            "phase": "outbound",
+            "start_s": 408.23,
+            "end_s": 602.675,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 80.44
+            },
+            "end": {
+              "lat": 10.7690306,
+              "lon": 106.714774,
+              "altitude_m": 30.0,
+              "battery_pct": 71.44
+            },
+            "heading_deg": 120.0
+          },
+          {
+            "mission_id": 7,
+            "phase": "survey",
+            "start_s": 602.675,
+            "end_s": 609.1649,
+            "start": {
+              "lat": 10.7690306,
+              "lon": 106.714774,
+              "altitude_m": 30.0,
+              "battery_pct": 71.44
+            },
+            "end": {
+              "lat": 10.7689182,
+              "lon": 106.7149722,
+              "altitude_m": 30.0,
+              "battery_pct": 71.11
+            },
+            "heading_deg": 120.0
+          },
+          {
+            "mission_id": 7,
+            "phase": "survey",
+            "start_s": 609.1649,
+            "end_s": 614.48,
+            "start": {
+              "lat": 10.7689182,
+              "lon": 106.7149722,
+              "altitude_m": 30.0,
+              "battery_pct": 71.11
+            },
+            "end": {
+              "lat": 10.7688134,
+              "lon": 106.7148332,
+              "altitude_m": 30.0,
+              "battery_pct": 70.85
+            },
+            "heading_deg": 232.49
+          },
+          {
+            "mission_id": 10,
+            "phase": "outbound",
+            "start_s": 614.48,
+            "end_s": 811.5627,
+            "start": {
+              "lat": 10.7688134,
+              "lon": 106.7148332,
+              "altitude_m": 30.0,
+              "battery_pct": 70.85
+            },
+            "end": {
+              "lat": 10.7606223,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 61.73
+            },
+            "heading_deg": 239.1
+          },
+          {
+            "mission_id": 10,
+            "phase": "survey",
+            "start_s": 811.5627,
+            "end_s": 818.0526,
+            "start": {
+              "lat": 10.7606223,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 61.73
+            },
+            "end": {
+              "lat": 10.7605069,
+              "lon": 106.7007036,
+              "altitude_m": 30.0,
+              "battery_pct": 61.4
+            },
+            "heading_deg": 239.12
+          },
+          {
+            "mission_id": 10,
+            "phase": "survey",
+            "start_s": 818.0526,
+            "end_s": 823.37,
+            "start": {
+              "lat": 10.7605069,
+              "lon": 106.7007036,
+              "altitude_m": 30.0,
+              "battery_pct": 61.4
+            },
+            "end": {
+              "lat": 10.7606771,
+              "lon": 106.700678,
+              "altitude_m": 30.0,
+              "battery_pct": 61.14
+            },
+            "heading_deg": 351.59
+          },
+          {
+            "mission_id": 10,
+            "phase": "return",
+            "start_s": 823.37,
+            "end_s": 1023.8219,
+            "start": {
+              "lat": 10.7606771,
+              "lon": 106.700678,
+              "altitude_m": 30.0,
+              "battery_pct": 61.14
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 51.86
+            },
+            "heading_deg": 0.77
+          },
+          {
+            "mission_id": 10,
+            "phase": "return",
+            "start_s": 1023.8219,
+            "end_s": 1033.82,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 51.86
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 51.38
+            },
+            "heading_deg": 0.77
+          },
+          {
+            "mission_id": 10,
+            "phase": "swap",
+            "start_s": 1033.82,
+            "end_s": 1153.82,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 51.38
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "heading_deg": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "policy_id": "CTA-Dispatch",
+      "label": "Single-stop diversion",
+      "metrics": {
+        "reports_served": 10,
+        "featured_report_wait_s": 17.0854,
+        "mean_survey_wait_s": 215.8397,
+        "battery_swaps": 1
+      },
+      "missions": [
+        {
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1,
+          "launch_mode": "base",
+          "dispatch_s": 0.0,
+          "survey_start_s": 65.5551,
+          "survey_complete_s": 103.95,
+          "landed_s": null,
+          "projected_landing_battery_pct": 91.69
+        },
+        {
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2,
+          "launch_mode": "base",
+          "dispatch_s": 0.0,
+          "survey_start_s": 185.5553,
+          "survey_complete_s": 197.36,
+          "landed_s": null,
+          "projected_landing_battery_pct": 81.82
+        },
+        {
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3,
+          "launch_mode": "base",
+          "dispatch_s": 0.0,
+          "survey_start_s": 192.2225,
+          "survey_complete_s": 204.03,
+          "landed_s": null,
+          "projected_landing_battery_pct": 81.2
+        },
+        {
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4,
+          "launch_mode": "diversion",
+          "dispatch_s": 113.0,
+          "survey_start_s": 130.0854,
+          "survey_complete_s": 141.89,
+          "landed_s": 206.2,
+          "projected_landing_battery_pct": 89.95
+        },
+        {
+          "mission_id": 5,
+          "drone_id": "sim-uav-2",
+          "report_id": 5,
+          "launch_mode": "diversion",
+          "dispatch_s": 215.0,
+          "survey_start_s": 401.5532,
+          "survey_complete_s": 418.68,
+          "landed_s": null,
+          "projected_landing_battery_pct": 70.78
+        },
+        {
+          "mission_id": 6,
+          "drone_id": "sim-uav-3",
+          "report_id": 6,
+          "launch_mode": "diversion",
+          "dispatch_s": 220.0,
+          "survey_start_s": 384.8427,
+          "survey_complete_s": 407.28,
+          "landed_s": null,
+          "projected_landing_battery_pct": 70.9
+        },
+        {
+          "mission_id": 7,
+          "drone_id": "sim-uav-1",
+          "report_id": 7,
+          "launch_mode": "base",
+          "dispatch_s": 224.0,
+          "survey_start_s": 428.445,
+          "survey_complete_s": 440.25,
+          "landed_s": null,
+          "projected_landing_battery_pct": 70.03
+        },
+        {
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10,
+          "launch_mode": "chained",
+          "dispatch_s": 407.28,
+          "survey_start_s": 657.7334,
+          "survey_complete_s": 669.54,
+          "landed_s": 883.41,
+          "projected_landing_battery_pct": 58.62
+        },
+        {
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 8,
+          "launch_mode": "chained",
+          "dispatch_s": 418.68,
+          "survey_start_s": 542.1913,
+          "survey_complete_s": 559.32,
+          "landed_s": 750.37,
+          "projected_landing_battery_pct": 64.78
+        },
+        {
+          "mission_id": 10,
+          "drone_id": "sim-uav-1",
+          "report_id": 9,
+          "launch_mode": "chained",
+          "dispatch_s": 440.25,
+          "survey_start_s": 638.2129,
+          "survey_complete_s": 650.02,
+          "landed_s": 858.82,
+          "projected_landing_battery_pct": 60.17
+        }
+      ],
+      "events": [
+        {
+          "t_s": 0.0,
+          "type": "report_queued",
+          "report_id": 1
+        },
+        {
+          "t_s": 0.0,
+          "type": "report_queued",
+          "report_id": 2
+        },
+        {
+          "t_s": 0.0,
+          "type": "report_queued",
+          "report_id": 3
+        },
+        {
+          "t_s": 0.0,
+          "type": "dispatched",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 0.0,
+          "type": "dispatched",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 0.0,
+          "type": "dispatched",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 65.5551,
+          "type": "survey_started",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 103.95,
+          "type": "survey_completed",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 103.95,
+          "type": "return_started",
+          "mission_id": 1,
+          "drone_id": "sim-uav-1",
+          "report_id": 1
+        },
+        {
+          "t_s": 113.0,
+          "type": "report_queued",
+          "report_id": 4
+        },
+        {
+          "t_s": 113.0,
+          "type": "diverted",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 130.0854,
+          "type": "survey_started",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 141.89,
+          "type": "survey_completed",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 141.89,
+          "type": "return_started",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 185.5553,
+          "type": "survey_started",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 192.2225,
+          "type": "survey_started",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 197.36,
+          "type": "survey_completed",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 197.36,
+          "type": "return_started",
+          "mission_id": 2,
+          "drone_id": "sim-uav-2",
+          "report_id": 2
+        },
+        {
+          "t_s": 204.03,
+          "type": "survey_completed",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 204.03,
+          "type": "return_started",
+          "mission_id": 3,
+          "drone_id": "sim-uav-3",
+          "report_id": 3
+        },
+        {
+          "t_s": 206.2,
+          "type": "landed",
+          "mission_id": 4,
+          "drone_id": "sim-uav-1",
+          "report_id": 4
+        },
+        {
+          "t_s": 215.0,
+          "type": "report_queued",
+          "report_id": 5
+        },
+        {
+          "t_s": 215.0,
+          "type": "diverted",
+          "mission_id": 5,
+          "drone_id": "sim-uav-2",
+          "report_id": 5
+        },
+        {
+          "t_s": 220.0,
+          "type": "report_queued",
+          "report_id": 6
+        },
+        {
+          "t_s": 220.0,
+          "type": "diverted",
+          "mission_id": 6,
+          "drone_id": "sim-uav-3",
+          "report_id": 6
+        },
+        {
+          "t_s": 224.0,
+          "type": "report_queued",
+          "report_id": 7
+        },
+        {
+          "t_s": 224.0,
+          "type": "dispatched",
+          "mission_id": 7,
+          "drone_id": "sim-uav-1",
+          "report_id": 7
+        },
+        {
+          "t_s": 228.0,
+          "type": "report_queued",
+          "report_id": 8
+        },
+        {
+          "t_s": 232.0,
+          "type": "report_queued",
+          "report_id": 9
+        },
+        {
+          "t_s": 236.0,
+          "type": "report_queued",
+          "report_id": 10
+        },
+        {
+          "t_s": 384.8427,
+          "type": "survey_started",
+          "mission_id": 6,
+          "drone_id": "sim-uav-3",
+          "report_id": 6
+        },
+        {
+          "t_s": 401.5532,
+          "type": "survey_started",
+          "mission_id": 5,
+          "drone_id": "sim-uav-2",
+          "report_id": 5
+        },
+        {
+          "t_s": 407.28,
+          "type": "survey_completed",
+          "mission_id": 6,
+          "drone_id": "sim-uav-3",
+          "report_id": 6
+        },
+        {
+          "t_s": 407.28,
+          "type": "chained",
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 418.68,
+          "type": "survey_completed",
+          "mission_id": 5,
+          "drone_id": "sim-uav-2",
+          "report_id": 5
+        },
+        {
+          "t_s": 418.68,
+          "type": "chained",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 428.445,
+          "type": "survey_started",
+          "mission_id": 7,
+          "drone_id": "sim-uav-1",
+          "report_id": 7
+        },
+        {
+          "t_s": 440.25,
+          "type": "survey_completed",
+          "mission_id": 7,
+          "drone_id": "sim-uav-1",
+          "report_id": 7
+        },
+        {
+          "t_s": 440.25,
+          "type": "chained",
+          "mission_id": 10,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 542.1913,
+          "type": "survey_started",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 559.32,
+          "type": "survey_completed",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 559.32,
+          "type": "return_started",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 638.2129,
+          "type": "survey_started",
+          "mission_id": 10,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 650.02,
+          "type": "survey_completed",
+          "mission_id": 10,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 650.02,
+          "type": "return_started",
+          "mission_id": 10,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 657.7334,
+          "type": "survey_started",
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 669.54,
+          "type": "survey_completed",
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 669.54,
+          "type": "return_started",
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 750.37,
+          "type": "landed",
+          "mission_id": 9,
+          "drone_id": "sim-uav-2",
+          "report_id": 8
+        },
+        {
+          "t_s": 858.82,
+          "type": "landed",
+          "mission_id": 10,
+          "drone_id": "sim-uav-1",
+          "report_id": 9
+        },
+        {
+          "t_s": 883.41,
+          "type": "landed",
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 883.41,
+          "type": "swap_started",
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        },
+        {
+          "t_s": 1003.41,
+          "type": "swap_completed",
+          "mission_id": 8,
+          "drone_id": "sim-uav-3",
+          "report_id": 10
+        }
+      ],
+      "tracks": {
+        "sim-uav-1": [
+          {
+            "mission_id": 1,
+            "phase": "climb",
+            "start_s": 0.0,
+            "end_s": 10.0,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "heading_deg": 90.0
+          },
+          {
+            "mission_id": 1,
+            "phase": "outbound",
+            "start_s": 10.0,
+            "end_s": 65.5551,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 96.67
+            },
+            "heading_deg": 90.0
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 65.5551,
+            "end_s": 72.0458,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 96.67
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7057062,
+              "altitude_m": 30.0,
+              "battery_pct": 96.34
+            },
+            "heading_deg": 90.0
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 72.0458,
+            "end_s": 77.3636,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7057062,
+              "altitude_m": 30.0,
+              "battery_pct": 96.34
+            },
+            "end": {
+              "lat": 10.776741,
+              "lon": 106.7056391,
+              "altitude_m": 30.0,
+              "battery_pct": 96.08
+            },
+            "heading_deg": 202.52
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 77.3636,
+            "end_s": 82.6793,
+            "start": {
+              "lat": 10.776741,
+              "lon": 106.7056391,
+              "altitude_m": 30.0,
+              "battery_pct": 96.08
+            },
+            "end": {
+              "lat": 10.7766752,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 95.81
+            },
+            "heading_deg": 247.51
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 82.6793,
+            "end_s": 87.9951,
+            "start": {
+              "lat": 10.7766752,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 95.81
+            },
+            "end": {
+              "lat": 10.776741,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.54
+            },
+            "heading_deg": 292.49
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 87.9951,
+            "end_s": 93.3129,
+            "start": {
+              "lat": 10.776741,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.54
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7052484,
+              "altitude_m": 30.0,
+              "battery_pct": 95.28
+            },
+            "heading_deg": 337.48
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 93.3129,
+            "end_s": 98.6307,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7052484,
+              "altitude_m": 30.0,
+              "battery_pct": 95.28
+            },
+            "end": {
+              "lat": 10.777059,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.01
+            },
+            "heading_deg": 22.52
+          },
+          {
+            "mission_id": 1,
+            "phase": "survey",
+            "start_s": 98.6307,
+            "end_s": 103.95,
+            "start": {
+              "lat": 10.777059,
+              "lon": 106.7053155,
+              "altitude_m": 30.0,
+              "battery_pct": 95.01
+            },
+            "end": {
+              "lat": 10.7771248,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 94.74
+            },
+            "heading_deg": 67.51
+          },
+          {
+            "mission_id": 1,
+            "phase": "return",
+            "start_s": 103.95,
+            "end_s": 113.0,
+            "start": {
+              "lat": 10.7771248,
+              "lon": 106.7054773,
+              "altitude_m": 30.0,
+              "battery_pct": 94.74
+            },
+            "end": {
+              "lat": 10.7770882,
+              "lon": 106.7047326,
+              "altitude_m": 30.0,
+              "battery_pct": 94.32
+            },
+            "heading_deg": 267.14
+          },
+          {
+            "mission_id": 4,
+            "phase": "outbound",
+            "start_s": 113.0,
+            "end_s": 130.0854,
+            "start": {
+              "lat": 10.7770882,
+              "lon": 106.7047326,
+              "altitude_m": 30.0,
+              "battery_pct": 94.32
+            },
+            "end": {
+              "lat": 10.7784665,
+              "lon": 106.704847,
+              "altitude_m": 30.0,
+              "battery_pct": 93.53
+            },
+            "heading_deg": 4.66
+          },
+          {
+            "mission_id": 4,
+            "phase": "survey",
+            "start_s": 130.0854,
+            "end_s": 136.5757,
+            "start": {
+              "lat": 10.7784665,
+              "lon": 106.704847,
+              "altitude_m": 30.0,
+              "battery_pct": 93.53
+            },
+            "end": {
+              "lat": 10.7786906,
+              "lon": 106.7048656,
+              "altitude_m": 30.0,
+              "battery_pct": 93.21
+            },
+            "heading_deg": 4.66
+          },
+          {
+            "mission_id": 4,
+            "phase": "survey",
+            "start_s": 136.5757,
+            "end_s": 141.89,
+            "start": {
+              "lat": 10.7786906,
+              "lon": 106.7048656,
+              "altitude_m": 30.0,
+              "battery_pct": 93.21
+            },
+            "end": {
+              "lat": 10.778612,
+              "lon": 106.7050215,
+              "altitude_m": 30.0,
+              "battery_pct": 92.94
+            },
+            "heading_deg": 117.17
+          },
+          {
+            "mission_id": 4,
+            "phase": "return",
+            "start_s": 141.89,
+            "end_s": 196.201,
+            "start": {
+              "lat": 10.778612,
+              "lon": 106.7050215,
+              "altitude_m": 30.0,
+              "battery_pct": 92.94
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 90.43
+            },
+            "heading_deg": 247.08
+          },
+          {
+            "mission_id": 4,
+            "phase": "return",
+            "start_s": 196.201,
+            "end_s": 206.2,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 90.43
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 89.95
+            },
+            "heading_deg": 247.08
+          },
+          {
+            "mission_id": 7,
+            "phase": "climb",
+            "start_s": 224.0,
+            "end_s": 234.0,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 89.95
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 89.19
+            },
+            "heading_deg": 120.0
+          },
+          {
+            "mission_id": 7,
+            "phase": "outbound",
+            "start_s": 234.0,
+            "end_s": 428.445,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 89.19
+            },
+            "end": {
+              "lat": 10.7690306,
+              "lon": 106.714774,
+              "altitude_m": 30.0,
+              "battery_pct": 80.19
+            },
+            "heading_deg": 120.0
+          },
+          {
+            "mission_id": 7,
+            "phase": "survey",
+            "start_s": 428.445,
+            "end_s": 434.9349,
+            "start": {
+              "lat": 10.7690306,
+              "lon": 106.714774,
+              "altitude_m": 30.0,
+              "battery_pct": 80.19
+            },
+            "end": {
+              "lat": 10.7689182,
+              "lon": 106.7149722,
+              "altitude_m": 30.0,
+              "battery_pct": 79.86
+            },
+            "heading_deg": 120.0
+          },
+          {
+            "mission_id": 7,
+            "phase": "survey",
+            "start_s": 434.9349,
+            "end_s": 440.25,
+            "start": {
+              "lat": 10.7689182,
+              "lon": 106.7149722,
+              "altitude_m": 30.0,
+              "battery_pct": 79.86
+            },
+            "end": {
+              "lat": 10.7688134,
+              "lon": 106.7148332,
+              "altitude_m": 30.0,
+              "battery_pct": 79.6
+            },
+            "heading_deg": 232.49
+          },
+          {
+            "mission_id": 10,
+            "phase": "outbound",
+            "start_s": 440.25,
+            "end_s": 638.2129,
+            "start": {
+              "lat": 10.7688134,
+              "lon": 106.7148332,
+              "altitude_m": 30.0,
+              "battery_pct": 79.6
+            },
+            "end": {
+              "lat": 10.7848362,
+              "lon": 106.7148936,
+              "altitude_m": 30.0,
+              "battery_pct": 70.44
+            },
+            "heading_deg": 0.21
+          },
+          {
+            "mission_id": 10,
+            "phase": "survey",
+            "start_s": 638.2129,
+            "end_s": 644.7023,
+            "start": {
+              "lat": 10.7848362,
+              "lon": 106.7148936,
+              "altitude_m": 30.0,
+              "battery_pct": 70.44
+            },
+            "end": {
+              "lat": 10.785061,
+              "lon": 106.7148944,
+              "altitude_m": 30.0,
+              "battery_pct": 70.11
+            },
+            "heading_deg": 0.2
+          },
+          {
+            "mission_id": 10,
+            "phase": "survey",
+            "start_s": 644.7023,
+            "end_s": 650.02,
+            "start": {
+              "lat": 10.785061,
+              "lon": 106.7148944,
+              "altitude_m": 30.0,
+              "battery_pct": 70.11
+            },
+            "end": {
+              "lat": 10.7849946,
+              "lon": 106.715056,
+              "altitude_m": 30.0,
+              "battery_pct": 69.85
+            },
+            "heading_deg": 112.7
+          },
+          {
+            "mission_id": 10,
+            "phase": "return",
+            "start_s": 650.02,
+            "end_s": 848.8176,
+            "start": {
+              "lat": 10.7849946,
+              "lon": 106.715056,
+              "altitude_m": 30.0,
+              "battery_pct": 69.85
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 60.65
+            },
+            "heading_deg": 239.8
+          },
+          {
+            "mission_id": 10,
+            "phase": "return",
+            "start_s": 848.8176,
+            "end_s": 858.82,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 60.65
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 60.17
+            },
+            "heading_deg": 239.8
+          }
+        ],
+        "sim-uav-2": [
+          {
+            "mission_id": 2,
+            "phase": "climb",
+            "start_s": 0.0,
+            "end_s": 10.0,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "heading_deg": 315.0
+          },
+          {
+            "mission_id": 2,
+            "phase": "outbound",
+            "start_s": 10.0,
+            "end_s": 185.5553,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "end": {
+              "lat": 10.7869473,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 91.11
+            },
+            "heading_deg": 315.0
+          },
+          {
+            "mission_id": 2,
+            "phase": "survey",
+            "start_s": 185.5553,
+            "end_s": 192.0451,
+            "start": {
+              "lat": 10.7869473,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 91.11
+            },
+            "end": {
+              "lat": 10.7871063,
+              "lon": 106.69051,
+              "altitude_m": 30.0,
+              "battery_pct": 90.79
+            },
+            "heading_deg": 315.01
+          },
+          {
+            "mission_id": 2,
+            "phase": "survey",
+            "start_s": 192.0451,
+            "end_s": 197.36,
+            "start": {
+              "lat": 10.7871063,
+              "lon": 106.69051,
+              "altitude_m": 30.0,
+              "battery_pct": 90.79
+            },
+            "end": {
+              "lat": 10.7871721,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 90.52
+            },
+            "heading_deg": 67.51
+          },
+          {
+            "mission_id": 2,
+            "phase": "return",
+            "start_s": 197.36,
+            "end_s": 215.0,
+            "start": {
+              "lat": 10.7871721,
+              "lon": 106.6906718,
+              "altitude_m": 30.0,
+              "battery_pct": 90.52
+            },
+            "end": {
+              "lat": 10.7861514,
+              "lon": 106.6916881,
+              "altitude_m": 30.0,
+              "battery_pct": 89.7
+            },
+            "heading_deg": 135.63
+          },
+          {
+            "mission_id": 5,
+            "phase": "outbound",
+            "start_s": 215.0,
+            "end_s": 401.5532,
+            "start": {
+              "lat": 10.7861514,
+              "lon": 106.6916881,
+              "altitude_m": 30.0,
+              "battery_pct": 89.7
+            },
+            "end": {
+              "lat": 10.7919533,
+              "lon": 106.7058792,
+              "altitude_m": 30.0,
+              "battery_pct": 81.06
+            },
+            "heading_deg": 67.4
+          },
+          {
+            "mission_id": 5,
+            "phase": "survey",
+            "start_s": 401.5532,
+            "end_s": 408.0431,
+            "start": {
+              "lat": 10.7919533,
+              "lon": 106.7058792,
+              "altitude_m": 30.0,
+              "battery_pct": 81.06
+            },
+            "end": {
+              "lat": 10.7920397,
+              "lon": 106.7060905,
+              "altitude_m": 30.0,
+              "battery_pct": 80.74
+            },
+            "heading_deg": 67.4
+          },
+          {
+            "mission_id": 5,
+            "phase": "survey",
+            "start_s": 408.0431,
+            "end_s": 413.3605,
+            "start": {
+              "lat": 10.7920397,
+              "lon": 106.7060905,
+              "altitude_m": 30.0,
+              "battery_pct": 80.74
+            },
+            "end": {
+              "lat": 10.7918676,
+              "lon": 106.7060908,
+              "altitude_m": 30.0,
+              "battery_pct": 80.47
+            },
+            "heading_deg": 179.9
+          },
+          {
+            "mission_id": 5,
+            "phase": "survey",
+            "start_s": 413.3605,
+            "end_s": 418.68,
+            "start": {
+              "lat": 10.7918676,
+              "lon": 106.7060908,
+              "altitude_m": 30.0,
+              "battery_pct": 80.47
+            },
+            "end": {
+              "lat": 10.7917457,
+              "lon": 106.7059672,
+              "altitude_m": 30.0,
+              "battery_pct": 80.21
+            },
+            "heading_deg": 224.89
+          },
+          {
+            "mission_id": 9,
+            "phase": "outbound",
+            "start_s": 418.68,
+            "end_s": 542.1913,
+            "start": {
+              "lat": 10.7917457,
+              "lon": 106.7059672,
+              "altitude_m": 30.0,
+              "battery_pct": 80.21
+            },
+            "end": {
+              "lat": 10.7904636,
+              "lon": 106.6958744,
+              "altitude_m": 30.0,
+              "battery_pct": 74.49
+            },
+            "heading_deg": 262.63
+          },
+          {
+            "mission_id": 9,
+            "phase": "survey",
+            "start_s": 542.1913,
+            "end_s": 548.6815,
+            "start": {
+              "lat": 10.7904636,
+              "lon": 106.6958744,
+              "altitude_m": 30.0,
+              "battery_pct": 74.49
+            },
+            "end": {
+              "lat": 10.7904348,
+              "lon": 106.6956474,
+              "altitude_m": 30.0,
+              "battery_pct": 74.17
+            },
+            "heading_deg": 262.64
+          },
+          {
+            "mission_id": 9,
+            "phase": "survey",
+            "start_s": 548.6815,
+            "end_s": 553.998,
+            "start": {
+              "lat": 10.7904348,
+              "lon": 106.6956474,
+              "altitude_m": 30.0,
+              "battery_pct": 74.17
+            },
+            "end": {
+              "lat": 10.7906009,
+              "lon": 106.6956931,
+              "altitude_m": 30.0,
+              "battery_pct": 73.9
+            },
+            "heading_deg": 15.12
+          },
+          {
+            "mission_id": 9,
+            "phase": "survey",
+            "start_s": 553.998,
+            "end_s": 559.32,
+            "start": {
+              "lat": 10.7906009,
+              "lon": 106.6956931,
+              "altitude_m": 30.0,
+              "battery_pct": 73.9
+            },
+            "end": {
+              "lat": 10.7906866,
+              "lon": 106.6958451,
+              "altitude_m": 30.0,
+              "battery_pct": 73.64
+            },
+            "heading_deg": 60.15
+          },
+          {
+            "mission_id": 9,
+            "phase": "return",
+            "start_s": 559.32,
+            "end_s": 740.365,
+            "start": {
+              "lat": 10.7906866,
+              "lon": 106.6958451,
+              "altitude_m": 30.0,
+              "battery_pct": 73.64
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 65.26
+            },
+            "heading_deg": 160.19
+          },
+          {
+            "mission_id": 9,
+            "phase": "return",
+            "start_s": 740.365,
+            "end_s": 750.37,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 65.26
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 64.78
+            },
+            "heading_deg": 160.19
+          }
+        ],
+        "sim-uav-3": [
+          {
+            "mission_id": 3,
+            "phase": "climb",
+            "start_s": 0.0,
+            "end_s": 10.0,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "heading_deg": 205.0
+          },
+          {
+            "mission_id": 3,
+            "phase": "outbound",
+            "start_s": 10.0,
+            "end_s": 192.2225,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 99.24
+            },
+            "end": {
+              "lat": 10.7635329,
+              "lon": 106.6945552,
+              "altitude_m": 30.0,
+              "battery_pct": 90.8
+            },
+            "heading_deg": 205.0
+          },
+          {
+            "mission_id": 3,
+            "phase": "survey",
+            "start_s": 192.2225,
+            "end_s": 198.7131,
+            "start": {
+              "lat": 10.7635329,
+              "lon": 106.6945552,
+              "altitude_m": 30.0,
+              "battery_pct": 90.8
+            },
+            "end": {
+              "lat": 10.7633291,
+              "lon": 106.6944585,
+              "altitude_m": 30.0,
+              "battery_pct": 90.48
+            },
+            "heading_deg": 204.99
+          },
+          {
+            "mission_id": 3,
+            "phase": "survey",
+            "start_s": 198.7131,
+            "end_s": 204.03,
+            "start": {
+              "lat": 10.7633291,
+              "lon": 106.6944585,
+              "altitude_m": 30.0,
+              "battery_pct": 90.48
+            },
+            "end": {
+              "lat": 10.763456,
+              "lon": 106.6943401,
+              "altitude_m": 30.0,
+              "battery_pct": 90.21
+            },
+            "heading_deg": 317.49
+          },
+          {
+            "mission_id": 3,
+            "phase": "return",
+            "start_s": 204.03,
+            "end_s": 220.0,
+            "start": {
+              "lat": 10.763456,
+              "lon": 106.6943401,
+              "altitude_m": 30.0,
+              "battery_pct": 90.21
+            },
+            "end": {
+              "lat": 10.7646216,
+              "lon": 106.6949088,
+              "altitude_m": 30.0,
+              "battery_pct": 89.47
+            },
+            "heading_deg": 25.61
+          },
+          {
+            "mission_id": 6,
+            "phase": "outbound",
+            "start_s": 220.0,
+            "end_s": 384.8427,
+            "start": {
+              "lat": 10.7646216,
+              "lon": 106.6949088,
+              "altitude_m": 30.0,
+              "battery_pct": 89.47
+            },
+            "end": {
+              "lat": 10.7731772,
+              "lon": 106.6844873,
+              "altitude_m": 30.0,
+              "battery_pct": 81.84
+            },
+            "heading_deg": 309.89
+          },
+          {
+            "mission_id": 6,
+            "phase": "survey",
+            "start_s": 384.8427,
+            "end_s": 391.3329,
+            "start": {
+              "lat": 10.7731772,
+              "lon": 106.6844873,
+              "altitude_m": 30.0,
+              "battery_pct": 81.84
+            },
+            "end": {
+              "lat": 10.7733214,
+              "lon": 106.6843117,
+              "altitude_m": 30.0,
+              "battery_pct": 81.52
+            },
+            "heading_deg": 309.89
+          },
+          {
+            "mission_id": 6,
+            "phase": "survey",
+            "start_s": 391.3329,
+            "end_s": 396.6489,
+            "start": {
+              "lat": 10.7733214,
+              "lon": 106.6843117,
+              "altitude_m": 30.0,
+              "battery_pct": 81.52
+            },
+            "end": {
+              "lat": 10.7734011,
+              "lon": 106.6844669,
+              "altitude_m": 30.0,
+              "battery_pct": 81.25
+            },
+            "heading_deg": 62.4
+          },
+          {
+            "mission_id": 6,
+            "phase": "survey",
+            "start_s": 396.6489,
+            "end_s": 401.9664,
+            "start": {
+              "lat": 10.7734011,
+              "lon": 106.6844669,
+              "altitude_m": 30.0,
+              "battery_pct": 81.25
+            },
+            "end": {
+              "lat": 10.7733497,
+              "lon": 106.6846341,
+              "altitude_m": 30.0,
+              "battery_pct": 80.98
+            },
+            "heading_deg": 107.38
+          },
+          {
+            "mission_id": 6,
+            "phase": "survey",
+            "start_s": 401.9664,
+            "end_s": 407.28,
+            "start": {
+              "lat": 10.7733497,
+              "lon": 106.6846341,
+              "altitude_m": 30.0,
+              "battery_pct": 80.98
+            },
+            "end": {
+              "lat": 10.7731972,
+              "lon": 106.6847153,
+              "altitude_m": 30.0,
+              "battery_pct": 80.72
+            },
+            "heading_deg": 152.39
+          },
+          {
+            "mission_id": 8,
+            "phase": "outbound",
+            "start_s": 407.28,
+            "end_s": 657.7334,
+            "start": {
+              "lat": 10.7731972,
+              "lon": 106.6847153,
+              "altitude_m": 30.0,
+              "battery_pct": 80.72
+            },
+            "end": {
+              "lat": 10.7606223,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 69.12
+            },
+            "heading_deg": 128.34
+          },
+          {
+            "mission_id": 8,
+            "phase": "survey",
+            "start_s": 657.7334,
+            "end_s": 664.2238,
+            "start": {
+              "lat": 10.7606223,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 69.12
+            },
+            "end": {
+              "lat": 10.7604828,
+              "lon": 106.7010795,
+              "altitude_m": 30.0,
+              "battery_pct": 68.8
+            },
+            "heading_deg": 128.35
+          },
+          {
+            "mission_id": 8,
+            "phase": "survey",
+            "start_s": 664.2238,
+            "end_s": 669.54,
+            "start": {
+              "lat": 10.7604828,
+              "lon": 106.7010795,
+              "altitude_m": 30.0,
+              "battery_pct": 68.8
+            },
+            "end": {
+              "lat": 10.760399,
+              "lon": 106.7009265,
+              "altitude_m": 30.0,
+              "battery_pct": 68.54
+            },
+            "heading_deg": 240.86
+          },
+          {
+            "mission_id": 8,
+            "phase": "return",
+            "start_s": 669.54,
+            "end_s": 873.41,
+            "start": {
+              "lat": 10.760399,
+              "lon": 106.7009265,
+              "altitude_m": 30.0,
+              "battery_pct": 68.54
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 59.1
+            },
+            "heading_deg": 359.91
+          },
+          {
+            "mission_id": 8,
+            "phase": "return",
+            "start_s": 873.41,
+            "end_s": 883.41,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 30.0,
+              "battery_pct": 59.1
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 58.62
+            },
+            "heading_deg": 359.91
+          },
+          {
+            "mission_id": 8,
+            "phase": "swap",
+            "start_s": 883.41,
+            "end_s": 1003.41,
+            "start": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 58.62
+            },
+            "end": {
+              "lat": 10.7769,
+              "lon": 106.7009,
+              "altitude_m": 0.0,
+              "battery_pct": 100.0
+            },
+            "heading_deg": 0.0
+          }
+        ]
+      }
+    }
+  ]
+}

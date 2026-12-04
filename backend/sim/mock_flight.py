@@ -90,6 +90,8 @@ def telemetry_at(
     start_pos: tuple[float, float] | tuple[float, float, float] | None = None,
     energy_cfg: EnergyConfig = ENERGY,
     time_scale: float | None = None,
+    extra_survey_dwell_s: float = 0.0,
+    max_survey_waypoints_per_stop: int | None = None,
 ) -> dict:
     """UAV telemetry `elapsed_s` simulated seconds after dispatch (internal snake_case fields).
 
@@ -99,7 +101,14 @@ def telemetry_at(
     Battery drains by phase rate from `sim.energy.estimate`, starting from `start_battery_pct`.
     """
     active_energy = replace(energy_cfg, time_scale=time_scale) if time_scale is not None else energy_cfg
-    est = estimate(route, start_battery_pct, start_pos=start_pos, cfg=active_energy)
+    est = estimate(
+        route,
+        start_battery_pct,
+        start_pos=start_pos,
+        cfg=active_energy,
+        extra_survey_dwell_s=extra_survey_dwell_s,
+        max_survey_waypoints_per_stop=max_survey_waypoints_per_stop,
+    )
     duration = est.duration_s
     legs = est.legs
     t = min(max(float(elapsed_s), 0.0), duration)

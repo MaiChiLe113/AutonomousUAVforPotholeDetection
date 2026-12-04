@@ -10,7 +10,7 @@ import MapView, { type FlyTarget, type MapMarker } from "@/components/MapView";
 import { QUEUE_FILTERS, queueFilterOf, topDetection, type QueueFilter } from "@/components/monitor/queue";
 import RoleGate from "@/components/RoleGate";
 import StatusBadge from "@/components/StatusBadge";
-import { Banner, Chip, ChipRow, EmptyState, FloatingPanel, Icon, LoadingState } from "@/components/ui";
+import { Banner, ButtonLink, Chip, ChipRow, EmptyState, FloatingPanel, Icon, LoadingState } from "@/components/ui";
 import { listReports } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { MONITOR, MONITOR_ROUTES, REPORT_STATUS, SIM } from "@/lib/config";
@@ -81,6 +81,11 @@ function ReportQueue() {
       <FloatingPanel
         title="Report queue"
         subtitle={reports ? `${reports.length} reports · refreshes every ${Math.round(SIM.reportQueuePollMs / 1000)} s` : "Loading reports…"}
+        headerRight={
+          <ButtonLink href={MONITOR_ROUTES.replay} variant="secondary" size="sm">
+            Research Replay
+          </ButtonLink>
+        }
       >
         <ChipRow className="mb-3">
           {QUEUE_FILTERS.map((f) => (

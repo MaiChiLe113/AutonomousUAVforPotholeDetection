@@ -49,7 +49,16 @@ export default function ActiveMissions() {
   return (
     <>
       <MapView markers={markers} onMarkerClick={(id) => router.push(MONITOR_ROUTES.dashboard(Number(id)))} fitKey={rows && rows.length > 0 ? "active" : null} />
-      <FloatingPanel backHref={MONITOR_ROUTES.home} title="Live dashboard" subtitle="Active missions">
+      <FloatingPanel
+        backHref={MONITOR_ROUTES.home}
+        title="Live dashboard"
+        subtitle="Active missions"
+        headerRight={
+          <ButtonLink href={MONITOR_ROUTES.replay} variant="secondary" size="sm">
+            Research Replay
+          </ButtonLink>
+        }
+      >
         {error && (
           <Banner tone="danger" className="mb-3">
             {error}

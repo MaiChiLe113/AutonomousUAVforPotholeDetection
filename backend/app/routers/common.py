@@ -4,21 +4,25 @@ Mission state, telemetry and results come from the pure functions in sim.mock_fl
 thread). Every read that can see a mission calls `sync_mission` / `sync_active_missions` first, so a
 flight finishes (mission done, edge detections stored, report confirmed / not_confirmed) exactly once,
 even when nobody watches the dashboard (SCRUM-33, SCRUM-34, SCRUM-39).
+
+The flight is the one fixed at launch (start state plus the shared Pi gateway forecast), and a finished
+flight completes through the Pi survey orbit or the mock edge: both come from app.services.dispatcher
+(docs/fleet-plan.md section 5). Changed on Hoan's branch with approval.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import TypeVar
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.models import FLYING_STATES, Detection, Mission, MissionState, ReportStatus, UavTelemetry
 from app.schemas import TelemetryIn
 from config import MOCK, UAV
-from sim.mock_flight import edge_results, flight_duration_s, haversine_m, telemetry_at
+from sim.mock_flight import flight_duration_s, haversine_m, telemetry_at
 
 T = TypeVar("T")
 
@@ -51,7 +55,13 @@ def mission_home() -> tuple[float, float, float]:
 
 
 def mission_duration_s(mission: Mission) -> float:
-    return flight_duration_s(mission.flight_plan.route)
+    """Simulated flight duration fixed at launch (start state and forecast survey dwell/frames)."""
+    from app.services.dispatcher import mission_flight_estimate  # local: dispatcher imports this module
+
+    db = object_session(mission)
+    if db is None:
+        return flight_duration_s(mission.flight_plan.route)
+    return mission_flight_estimate(db, mission).duration_s
 
 
 def mission_elapsed_s(mission: Mission, now: datetime) -> float:
@@ -142,34 +152,10 @@ def complete_mission(db: Session, mission: Mission, finished_at: datetime, edge:
 
 
 def sync_mission(db: Session, mission: Mission, now: datetime | None = None) -> Mission:
-    """Advance a flying mission to the state of the mock flight at `now` (finishes it when time is up)."""
-    if mission.state not in FLYING_STATES or mission.started_at is None:
-        return mission
-    now = now or now_utc()
-    duration = mission_duration_s(mission)
-    elapsed = mission_elapsed_s(mission, now)
+    """Advance a flying mission to its state at `now` (finishes it when the launch-fixed flight is over)."""
+    from app.services.dispatcher import advance_mission  # local: dispatcher imports this module
 
-    if elapsed >= duration:
-        report = mission.report
-        server = [
-            {
-                "id": d.id,
-                "cls": d.cls,
-                "confidence": d.confidence,
-                "box_xyxy": d.box_xyxy,
-                "flagged_wrong": d.flagged_wrong,
-            }
-            for d in report.detections
-        ]
-        edge = edge_results(server, (report.lat, report.lon), altitude_m=mission.flight_plan.altitude_m)
-        complete_mission(db, mission, mission.started_at + timedelta(seconds=duration), edge)
-        return mission
-
-    state = MissionState(telemetry_at(mission.flight_plan.route, elapsed, mission.drone_id, mission_home())["state"])
-    if state in FLYING_STATES and state != mission.state:
-        mission.state = state
-        db.commit()
-    return mission
+    return advance_mission(db, mission, now or now_utc())
 
 
 def sync_active_missions(db: Session) -> None:

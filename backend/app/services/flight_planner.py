@@ -28,6 +28,7 @@ class ProposedPlan:
     estimated_duration_s: float = 0.0
     estimated_battery_pct: float = 0.0
     start_battery_pct: float = ENERGY.full_battery_pct
+    first_transit_s: float = 0.0
 
 
 def _direction(reason: str, down: tuple[str, ...], up: tuple[str, ...], bit: int) -> int:
@@ -152,6 +153,11 @@ class FlightPlanner:
             ]
 
         est = estimate(route, start_battery_pct=start_bat, start_pos=start_pos, cfg=self.energy)
+        transit_s = 0.0
+        for leg in est.legs:
+            if leg.phase == "survey":
+                break
+            transit_s += leg.duration_s
         return ProposedPlan(
             chosen_drone,
             altitude,
@@ -160,6 +166,7 @@ class FlightPlanner:
             estimated_duration_s=est.duration_s,
             estimated_battery_pct=est.battery_used_pct,
             start_battery_pct=start_bat,
+            first_transit_s=round(transit_s, 4),
         )
 
     def propose(

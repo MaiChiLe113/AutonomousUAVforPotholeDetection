@@ -1,7 +1,7 @@
 # Fleet plan: drone, simulation and hardware (Hoan)
 
 Draft 1, 2026-11-15. Scope: the drone, simulation and edge-hardware part of the project. Everything is
-simulated; the only real hardware is one Raspberry Pi 3 Model B+ (no camera).
+simulated; the only real hardware is one Raspberry Pi 3 Model B V1.2 (no camera).
 
 ## 1. Decisions already made
 
@@ -77,21 +77,59 @@ Limits to state in the report: this is a spec-derived model, not measured. The t
 validate it: its drain is exactly constant (0.05 and 0.07 %/s), so it is simulator output. It is still useful as
 a message-format sample for `/telemetry/ingest`.
 
-## 5. Raspberry Pi 3 B+ role (recommendation)
+## 5. Raspberry Pi 3 Model B V1.2 role (recommendation)
 
-**Hardware-in-the-loop edge device for one drone.** It is the only real measurement in the simulation.
+**Shared ground-station edge gateway for the whole fleet (hardware in the loop).** It is the only real
+measurement in the simulation. Nothing runs on the drones: the Mavic 3E has no onboard accelerator and relays
+frames through its controller to the ground station.
 
+- Where each part runs: dispatch (SSD, single-stop diversion) and early exit (EE) run on the GCS backend.
+  The gateway governor (GW: 320/640 px and 4/2 thread cap) is split: in a survey orbit the GCS client picks
+  resolution and threads per frame from the temperature and queue depth the Pi reported on the previous frame,
+  and the Pi executes them. The Pi decides on its own only when a request leaves `imgsz`/`num_threads` unset
+  with `adaptive=True`. The first frame of each live orbit has no telemetry yet, so it goes at 640 px, 4 threads.
 - The Pi runs a small edge worker: it receives a frame over the LAN, runs the exported YOLO nano model
-  (NCNN, CPU only), and returns detections plus its own timing.
+  (NCNN, CPU only), and returns detections plus its own timing, temperature and queue wait.
+- All drones send frames to the same Pi through one FIFO queue (`EdgeWorkerConfig.shared_gateway = True`),
+  so concurrent surveys contend for it. If the Pi is unreachable or `PI_WORKER_URL` is unset, the mock edge is
+  used, with delay sampled from the Pi's measured latency (logged, not silent).
 - It has no camera, so frames are recorded aerial images sent by the simulator at each survey waypoint.
-- Drone 1 uses the Pi. Drones 2 and 3 use the mock edge, with processing delay sampled from the Pi's
-  measured latency. If the Pi is unreachable, drone 1 falls back to the mock (logged, not silent).
+- Live missions (`EDGE_WORKER.live_orbit = True`) run the full survey orbit when they complete: up to
+  `max_survey_frames` views, early exit on the GCS after `early_exit_min_hits` strong hits, 320 → 640 px
+  escalation on ambiguous frames, and the governor choosing resolution and threads. The report is confirmed
+  only if the orbit confirms. Views come from `HIL_ORBIT_SITES_DIR` (a `scripts/build_hil_sites.py` folder, site
+  chosen by report id) or, if unset, the report photo repeated at every waypoint (a stand-in, not real aerial
+  views). The orbit summary is stored per mission (`dispatcher.get_edge_orbit`); it is not in the API yet.
+- Launch forecast: when a live mission launches, the GCS reads the Pi's temperature from `/health` and runs the
+  same gateway model as the offline runs (`GatewayQueueSimulator`, Pi-fitted `runs/paper/thermal_params.json`,
+  `vision_calibration.json`), started from that temperature and the forecast windows of other live missions. The
+  forecast gateway dwell and early-exit frame count go into the mission's start values, so its duration and
+  battery are set at launch by the same `estimate` call as the flight. If `/health` does not answer, the forecast
+  starts from an idle Pi. The completed orbit stores measured Pi time next to the forecast (`get_edge_forecast`,
+  `get_edge_orbit`). The measured orbit does not change duration or battery after launch.
+  This covers auto-dispatch, mid-flight insertion and the monitor's manual launch (`POST /missions/{id}/dispatch`).
+  Every read path uses that flight too: `sync_mission` / `mission_duration_s` in `app/routers/common.py` now go
+  through `dispatcher.advance_mission` (changed on Hoan's branch with his approval; Chi to review). Open: the
+  flight-plan page shows the plain route estimate (`app/models.py`). The forecast is an expected frame count, so an orbit that does not exit early
+  uses more frames than the flight time assumed. Bids and the RTH reserve check do not include forecast dwell.
+- The orbit runs synchronously inside `dispatch_tick`, so a request that
+  completes a mission waits for the Pi (up to about 8 frames). Live orbits therefore reach the Pi one at a
+  time, so the queue trigger rarely fires in the live app; concurrency is exercised by `live_hil_experiment.py`.
+  Only one request runs a finished mission's orbit: it first commits a claim row (`dispatcher:edge_claim:<id>`);
+  other polls leave the mission flying until it is done. A claim older than `EDGE_WORKER.orbit_claim_timeout_s`
+  (300 s) is treated as a crashed request and taken over.
+- Merged with `main`'s simulated clock (`SIM_TIME_SCALE`, default 15): forecast dwell and survey windows are
+  simulated seconds (windows are stored as wall-clock epochs and converted), while the measured Pi time is
+  wall-clock. Compare forecast and measured Pi time only at `SIM_TIME_SCALE=1`. Offline runs (`run_scenario`,
+  `paper_eval`) force scale 1 and calm weather, so their results do not depend on the demo clock or weather.
+  A read that finishes a mission no longer closes its queue task; the next tick does (`main`'s design).
+  Offline runs (`run_scenario`, `paper_eval`) never call the Pi, even with `PI_WORKER_URL` set.
 - The measured per-frame time sets how long a drone waits at each survey point, so Pi speed feeds
   directly into the time and battery estimate. That link is the point of having the hardware.
 - Do it in two steps: offline benchmark first (required), networked edge worker second (stretch).
 
 Setup notes: 64-bit Raspberry Pi OS Lite (1 GB RAM, no desktop), swap enabled for the install only.
-Benchmark at 640 px and 320 px and pick from the numbers. No published Pi 3 B+ figure was found; Pi 5
+Benchmark at 640 px and 320 px and pick from the numbers. No published Pi 3 Model B V1.2 figure was found; Pi 5
 results are about 70 to 95 ms per frame with NCNN, so expect several hundred ms. Measure, do not quote.
 Check at execution time which quantisation the Ultralytics NCNN export supports and label the
 deployment accordingly (`pi-int8` only if it really is INT8).
@@ -104,7 +142,7 @@ deployment accordingly (`pi-int8` only if it really is INT8).
 | Flight battery | 77 Wh intelligent battery, 2 per drone | Swap model in section 4 |
 | Charging | Battery charging hub at the base | Supports the swap assumption |
 | Camera | Wide camera of the reference airframe | Confirm FOV and resolution against `UAV.camera_fov_deg` (84) and `camera_resolution` on DJI's spec page |
-| Edge computer | Raspberry Pi 3 Model B+ (1.4 GHz quad A53, 1 GB RAM) | Real, one unit, hardware in the loop |
+| Edge computer | Raspberry Pi 3 Model B V1.2 (BCM2837 1.2 GHz quad Cortex-A53, 1 GB RAM) | Real, one unit, hardware in the loop (bare silicon die; 2.4 GHz Wi-Fi / 100 Mbps Ethernet) |
 | Ground station | PC running the API, simulator and dashboard | |
 | Link | Wi-Fi / LAN between PC and Pi | |
 
@@ -177,7 +215,7 @@ in `backend/tests` for the new pure functions (estimator, allocators).
 - Done when: nearby reports are served in one flight; a new report is inserted into a flying or
   returning drone's route when battery allows.
 
-### Phase 6: Pi 3 B+
+### Phase 6: Pi 3 Model B V1.2
 - `ml/export.py` (Pi target) and `edge/benchmark.py`: median and p95 latency, memory, temperature,
   stability run. Needs trained weights from Hai; use stock `yolov8n` weights until then.
 - `edge/worker.py`: the networked edge worker from section 5. Guard Pi-only imports.
@@ -220,10 +258,11 @@ These files are Chi's (`app/models.py`, `app/schemas.py`, `frontend/lib/types.ts
 | 2 | New `Drone` table and `GET /drones`; `start_lat`, `start_lon`, `start_battery_pct` on missions (Hoan's `fleet.py` stores mission starts in `AppMeta` until teammate schema/endpoint changes are approved) |
 | 3 | Queue status on reports (for example `queued`); `decided_by` on flight plans; mission state for a recall; override endpoints (Hoan's `dispatcher.py` stores queue/task/override state in `AppMeta` and exposes `/reports/{id}/enqueue`, `/reports/{id}/cancel`, `/missions/{id}/recall`, `/dispatcher/tick` on Hoan's routers until schema/common changes are approved) |
 | 3 | A call to `dispatch_tick` inside `sync_active_missions` (`app/routers/common.py`) and where a report is confirmed (currently wired inside `missions.py`; `common.py` and `reports.py` hooks still pending approval) |
+| 6 | `app/routers/common.py`: `mission_duration_s` / `sync_mission` use the launch estimate and complete through the Pi orbit (**done on Hoan's branch with approval; Chi to review**). Still requested: `FlightPlanOut` / `app/models.py` show the launch duration and battery |
 | 3 | Missions now end after the survey; the return to base shows as drone status `returning`, not as mission state `landing` |
 | 3 | Dashboard: all drones on one map, queue list, override buttons |
 | 5 | Plan-to-reports link (many reports per plan) (Hoan's `dispatcher.py` stores `dispatcher:plan_reports:{plan_id}` in `AppMeta` until schema link is added) |
-| 6 | Hai: trained weights for export; `edge/runner.py` is his and overlaps with the edge worker (`edge/worker.py`, `ml/export.py`, and `edge/benchmark.py` PC-side ready on `fleet-phase-6`; physical Pi 3 B+ run & trained weights pending) |
+| 6 | Hai: trained weights for export; `edge/runner.py` is his and overlaps with the edge worker (`edge/worker.py`, `ml/export.py`, and `edge/benchmark.py` PC-side ready on `fleet-phase-6`; physical Pi 3 Model B V1.2 run & trained weights pending) |
 
 No Jira keys exist for the fleet work; create them before branching.
 

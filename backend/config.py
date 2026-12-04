@@ -106,9 +106,9 @@ class TrainConfig:
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class InferConfig:
-    # Per-class confidence thresholds, set on validation data by run/tune_thresholds.py.
+    # Per-class confidence thresholds tuned on validation (yolo26n-v1 thresholds.json).
     conf_thresholds: dict[str, float] = field(
-        default_factory=lambda: {"D00": 0.25, "D10": 0.25, "D20": 0.25, "D40": 0.25}
+        default_factory=lambda: {"D00": 0.232, "D10": 0.233, "D20": 0.287, "D40": 0.267}
     )
     iou: float = 0.7
     max_det: int = 100
@@ -210,13 +210,21 @@ class UavConfig:
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class EnergyConfig:
-    """Reference drone: DJI Mavic 3 Enterprise (docs/fleet-plan.md §4)."""
+    """Reference drone: DJI Mavic 3 Enterprise (verified official DJI specs, docs/fleet-plan.md §4).
 
-    battery_capacity_wh: float = 77.0
+    Official specs: 1,050 g takeoff weight, 77 Wh (5,000 mAh, 15.4 V LiPo 4S), 45 min max flight
+    at 9 m/s, 38 min max hover, 15 m/s max normal speed, 6 m/s max ascent/descent, 84 deg wide FOV,
+    DJI O3 Enterprise 1080p/30fps downlink.
+    """
+
+    mass_kg: float = 1.05  # verified official DJI Mavic 3E takeoff weight
+    battery_capacity_wh: float = 77.0  # 5,000 mAh, 15.4 V Intelligent Flight Battery
     cruise_speed_mps: float = 9.0  # 32.4 km/h transit speed
     survey_speed_mps: float = 5.0  # survey circle speed
-    climb_speed_mps: float = 3.0  # vertical climb speed
-    descent_speed_mps: float = 3.0  # vertical descent speed
+    climb_speed_mps: float = 3.0  # nominal climb speed (Mavic 3E normal max: 6.0 m/s)
+    descent_speed_mps: float = 3.0  # nominal descent speed (Mavic 3E normal max: 6.0 m/s)
+    max_climb_speed_mps: float = 6.0
+    max_descent_speed_mps: float = 6.0
     max_speed_mps: float = 15.0  # normal-mode upper bound
     cruise_endurance_min: float = 45.0  # 100 / 45 = 2.222... %/min before safety factor
     hover_endurance_min: float = 38.0  # 100 / 38 = 2.631... %/min (hover, survey, climb, descent)
@@ -226,6 +234,8 @@ class EnergyConfig:
     swap_duration_s: float = 120.0  # simulated seconds for a battery swap at base
     full_battery_pct: float = 100.0
     survey_dwell_s: float = 0.0  # extra simulated seconds per survey waypoint (for edge inference)
+    downlink_latency_ms: float = 40.0  # DJI O3 Enterprise / LAN frame downlink latency
+    power_model: str = "linear"  # "linear" (COS40007 baseline) | "multirotor" (physics-grounded power)
     time_scale: float = float(_env("SIM_TIME_SCALE", "15"))  # sim_seconds = wall_seconds * time_scale (tests: 1)
     time_epsilon_s: float = 1e-3  # simulated seconds of tolerance when comparing elapsed time with a duration
     wind_mps: float = 0.0  # headwind-equivalent wind used for drain estimates (0 = calm, existing behaviour)
@@ -318,20 +328,67 @@ class ScenarioConfig:
 
 
 # ---------------------------------------------------------------------------
-# Edge worker / Raspberry Pi 3 B+ HIL (docs/fleet-plan.md §5, §7 Phase 6)
+# Edge worker / Raspberry Pi 3 Model B V1.2 HIL (docs/fleet-plan.md §5, §7 Phase 6)
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class EdgeWorkerConfig:
-    """Raspberry Pi 3 B+ hardware-in-the-loop edge worker settings."""
+    """Raspberry Pi 3 Model B V1.2 shared ground-station edge gateway HIL settings.
 
-    pi_drone_id: str = "sim-uav-1"
-    worker_url: str = _env("PI_WORKER_URL", "")  # e.g. "http://192.168.1.50:8001"; empty = fallback
+    The Pi sits at the ground station and serves every drone's frames through one FIFO queue.
+    Dispatch (SSD) and early exit (EE) run on the GCS; the Pi only runs inference and its own governor."""
+
+    shared_gateway: bool = True  # all drones use the Pi; False = legacy mode where only pi_drone_id does
+    pi_drone_id: str = "sim-uav-1"  # used only when shared_gateway is False
+    worker_url: str = _env("PI_WORKER_URL", "")  # e.g. "http://192.168.1.50:7232"; empty = fallback
+    # Live missions run the full survey orbit: early exit on the GCS, resolution/thread governor on the Pi.
+    # False = send one frame per mission (the Phase 6 behaviour).
+    live_orbit: bool = True
+    # Recorded aerial views for live orbits: a scripts/build_hil_sites.py folder (manifest.json + site_*/view_*.jpg).
+    # Empty = the report photo stands in for every survey waypoint.
+    orbit_sites_dir: str = _env("HIL_ORBIT_SITES_DIR", "")
+    # Launch forecast of survey dwell and early-exit frames (sets the live mission's duration and battery).
+    health_timeout_s: float = 2.0  # GET /health for the Pi's temperature; slow or down = forecast from idle
+    # One request runs a finished mission's orbit; a claim older than this (a crashed request) can be taken over.
+    # Above the worst orbit: max_survey_frames x timeout_s = 8 x 15 s = 120 s.
+    orbit_claim_timeout_s: float = 300.0
+    # Fitted on the Pi / calibrated on the aerial test set; a missing file falls back to placeholder values.
+    thermal_params_path: Path = ROOT / "runs" / "paper" / "thermal_params.json"
+    vision_calibration_path: Path = ROOT / "runs" / "paper" / "vision_calibration.json"
     host: str = "0.0.0.0"
-    port: int = 8001
-    timeout_s: float = 5.0
-    fallback_latency_ms: float = 350.0  # used by mock edge when Pi is unreachable or for drones 2 & 3
+    port: int = 7232
+    timeout_s: float = 15.0
+    fallback_latency_ms: float = 350.0  # used by mock edge when the Pi is unreachable or not configured
     latency_jitter_ms: float = 25.0
     pi_deployment: str = "pi-ncnn"  # "pi-int8" only when verified INT8 quantisation is active
+    strict_classes: bool = False  # True when using trained pothole weights (no COCO->D40 remap)
+
+
+# ---------------------------------------------------------------------------
+# Compute- & Thermal-Aware Edge Policy (CTA-Dispatch research parameters)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ThermalEdgeConfig:
+    """Adaptive resolution, thermal governor, early-exit survey, and swap-cliff pricing parameters."""
+
+    resolutions: tuple[int, int] = (320, 640)
+    default_imgsz: int = 640
+    fast_imgsz: int = 320
+    t_ambient_c: float = 25.0  # measured indoor room ambient temperature during Pi 3B V1.2 experiments
+    t_warn_c: float = 72.0  # proactive step-down threshold before BCM2837 ~80 C throttling
+    t_throttle_c: float = 80.0  # Raspberry Pi 3B V1.2 firmware thermal throttle onset
+    queue_stepdown_depth: int = 1  # switch to fast_imgsz when >= 1 request is queued/active ahead
+    default_threads: int = 4  # default Cortex-A53 NCNN worker thread count
+    thermal_cap_threads: int = 2  # dynamic core-cap thread count when temp >= t_thread_cap_c
+    t_thread_cap_c: float = 72.0  # temperature threshold to engage 2-thread CPU power cap
+    early_exit_conf: float = 0.55  # val_sample-tuned strong-hit confidence threshold (0/14 FP at 320, 1/14 at 640)
+    triage_low_conf: float = 0.25  # ambiguous lower bound for two-stage 320->640 escalation
+    early_exit_min_hits: int = 2  # stop survey orbit early after this many strong confirmation hits
+    max_survey_frames: int = 8  # matches MOCK.survey_points
+    swap_cliff_weight: float = 0.85  # weight applied to marginal swap-cliff downtime penalty in CTA bids
+    queue_stagger_weight: float = 1.0  # weight applied to forecasted edge queue wait in CTA bids
+    thermal_penalty_s_per_c: float = 2.0  # soft thermal pressure penalty above t_warn_c during bidding
+    insertion_cost_weight: float = 0.15  # marginal route-detour tie-breaker weight (eta_ins)
+    virtual_overlap_weight: float = 0.5  # co-dispatched window overlap factor (eta_ov)
 
 
 # ---------------------------------------------------------------------------
@@ -414,5 +471,6 @@ SAFETY = SafetyConfig()
 WEATHER = WeatherConfig()
 SCENARIOS = ScenarioConfig()
 EDGE_WORKER = EdgeWorkerConfig()
+THERMAL_EDGE = ThermalEdgeConfig()
 API = ApiConfig()
 MOCK = MockConfig()

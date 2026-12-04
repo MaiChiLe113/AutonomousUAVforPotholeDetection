@@ -5,7 +5,7 @@ Mock: the flight is computed on read from sim.mock_flight (see app.routers.commo
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
@@ -29,14 +29,11 @@ from app.routers.common import (
     conflict,
     external_sample,
     get_or_404,
-    mission_duration_s,
     mission_elapsed_s,
     mission_home,
     now_utc,
     seconds_between,
     store_sample,
-    sync_active_missions,
-    sync_mission,
 )
 from app.schemas import (
     CameraSessionOut,
@@ -47,7 +44,13 @@ from app.schemas import (
     TelemetryIn,
     TelemetryOut,
 )
-from app.services.dispatcher import dispatch_tick, recall_mission
+from app.services.dispatcher import (
+    advance_mission,
+    dispatch_tick,
+    forecast_manual_launch,
+    mission_flight_estimate,
+    recall_mission,
+)
 from app.services.fleet import DroneStatus, MissionStart, get_drone_state, get_mission_start, record_mission_start
 from app.services.safety import list_decisions
 from config import MOCK, UAV
@@ -58,10 +61,21 @@ router = APIRouter(prefix="/missions", tags=["missions"])
 _ACTIVE = (MissionState.pending, *FLYING_STATES)
 
 
+def _advance(db: Session, mission: Mission, now: datetime) -> Mission:
+    """Move a flying mission to its state at `now`, on the flight fixed at launch (forecast dwell included)."""
+    return advance_mission(db, mission, now)
+
+
+def _advance_active(db: Session) -> None:
+    now = now_utc()
+    for mission in db.scalars(select(Mission).where(Mission.state.in_(FLYING_STATES))).all():
+        _advance(db, mission, now)
+
+
 def _mission(db: Session, mission_id: int) -> Mission:
     """The mission, advanced to now."""
     dispatch_tick(db)
-    return sync_mission(db, get_or_404(db, Mission, mission_id, "Mission"))
+    return _advance(db, get_or_404(db, Mission, mission_id, "Mission"), now_utc())
 
 
 def _mission_out(db: Session, mission: Mission) -> MissionOut:
@@ -82,8 +96,8 @@ def _mission_out(db: Session, mission: Mission) -> MissionOut:
 @router.get("", response_model=list[MissionOut])
 def list_missions(active: bool = False, db: Session = Depends(get_db)) -> list[MissionOut]:
     """Newest first. active=true: pending, takeoff, surveying or landing. SCRUM-39."""
-    sync_active_missions(db)
     dispatch_tick(db)
+    _advance_active(db)
     query = select(Mission).order_by(Mission.id.desc())
     if active:
         query = query.where(Mission.state.in_(_ACTIVE))
@@ -100,7 +114,8 @@ def get_mission(mission_id: int, db: Session = Depends(get_db)) -> MissionOut:
 def dispatch_mission(mission_id: int, db: Session = Depends(get_db)) -> Mission:
     """Start the simulated UAV (sim.uav) for an approved plan; report -> uav_dispatched. SCRUM-33.
     Mock: the flight runs from started_at and is computed on read from the mission's start state."""
-    sync_active_missions(db)
+    dispatch_tick(db)
+    _advance_active(db)
     mission = _mission(db, mission_id)
     if mission.state != MissionState.pending:
         raise conflict(f"Mission {mission_id} is {mission.state.value}; only a pending mission can be dispatched")
@@ -112,7 +127,8 @@ def dispatch_mission(mission_id: int, db: Session = Depends(get_db)) -> Mission:
     drone = get_drone_state(db, mission.flight_plan.drone_id, now)
     if drone.status != DroneStatus.idle:
         raise conflict(f"Drone {drone.drone_id} is {drone.status.value} and cannot be dispatched")
-    record_mission_start(db, mission, MissionStart(drone.lat, drone.lon, drone.altitude_m, drone.battery_pct))
+    start = MissionStart(drone.lat, drone.lon, drone.altitude_m, drone.battery_pct)
+    record_mission_start(db, mission, forecast_manual_launch(db, mission, start, now))
     mission.state = MissionState.takeoff
     mission.started_at = now
     mission.report.status = ReportStatus.uav_dispatched
@@ -144,6 +160,8 @@ def _mission_sample(db: Session, mission: Mission, elapsed_s: float) -> dict:
         mission_home(),
         start_battery_pct=m_start.battery_pct,
         start_pos=m_start.pos,
+        extra_survey_dwell_s=m_start.extra_survey_dwell_s,
+        max_survey_waypoints_per_stop=m_start.survey_frames,
     )
     return TelemetryIn.model_validate(sample).model_dump()
 
@@ -160,7 +178,7 @@ def current_telemetry(db: Session, mission: Mission) -> UavTelemetry:
     """
     now = now_utc()
     dispatch_tick(db, now)
-    sync_mission(db, mission, now)
+    _advance(db, mission, now)
     query = (
         select(UavTelemetry)
         .where(UavTelemetry.mission_id == mission.id)
@@ -183,7 +201,7 @@ def current_telemetry(db: Session, mission: Mission) -> UavTelemetry:
     if mission.state == MissionState.done:
         if newest is not None:
             return newest
-        sample = _mission_sample(db, mission, mission_duration_s(mission))
+        sample = _mission_sample(db, mission, mission_flight_estimate(db, mission).duration_s)
         return store_sample(db, mission, sample, "sim", mission.finished_at or now)
 
     if mission.state == MissionState.failed:

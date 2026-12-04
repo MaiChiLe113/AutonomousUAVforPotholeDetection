@@ -5,12 +5,18 @@ from __future__ import annotations
 import enum
 import functools
 import json
+import logging
+import os
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
+import httpx
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -23,8 +29,15 @@ from app.models import (
     Report,
     ReportStatus,
 )
-from app.routers.common import conflict, get_or_404, now_utc, sync_mission
-from app.services.allocators import get_allocator
+from app.routers.common import (
+    complete_mission,
+    conflict,
+    get_or_404,
+    mission_elapsed_s,
+    mission_home,
+    now_utc,
+)
+from app.services.allocators import Allocator, get_allocator, target_arrival_times_s
 from app.services.fleet import (
     DroneStatus,
     MissionEnd,
@@ -38,14 +51,24 @@ from app.services.fleet import (
 from app.services.flight_planner import FlightPlanner, OutOfServiceAreaError
 from app.services.safety import SafetyGate, log_decision, mid_flight_check, report_priority
 from app.services.simclock import sim_delta, sim_elapsed_s
-from config import ENERGY, FLEET, EnergyConfig, FleetConfig
-from sim.energy import estimate, haversine_m
-from sim.mock_flight import telemetry_at
+from config import EDGE_WORKER, ENERGY, FLEET, MOCK, PATHS, THERMAL_EDGE, EnergyConfig, FleetConfig
+from edge.worker import AdaptiveEdgePolicy, EdgeWorkerClient
+from sim.energy import RouteEstimate, estimate, haversine_m, sim_seconds, wall_seconds
+from sim.mock_flight import edge_results, telemetry_at
+
+if TYPE_CHECKING:
+    from edge.thermal_model import GatewayQueueSimulator
 
 _TASK_PREFIX = "dispatcher:task:"
 _EDGE_FAIL_PREFIX = "dispatcher:edge_fail:"
 _PLAN_REPORTS_PREFIX = "dispatcher:plan_reports:"
 _SPLICE_BAT_PREFIX = "dispatcher:splice_bat:"
+_SURVEY_EXEC_PREFIX = "dispatcher:survey_exec:"
+_EDGE_ORBIT_PREFIX = "dispatcher:edge_orbit:"
+_EDGE_FORECAST_PREFIX = "dispatcher:edge_forecast:"
+_EDGE_CLAIM_PREFIX = "dispatcher:edge_claim:"
+
+log = logging.getLogger(__name__)
 
 # One tick at a time: the background loop and API requests must not allocate the same task twice.
 _TICK_LOCK = threading.RLock()  # re-entrant: recall_mission() ticks again from inside a tick
@@ -168,6 +191,8 @@ def _deserialize_task(raw: str) -> InspectionTask:
 
 def save_task(db: Session, task: InspectionTask, *, commit: bool = False) -> InspectionTask:
     _upsert_meta(db, _task_key(task.task_id), _serialize_task(task))
+    if db.info.get("fast_sim"):
+        db.info.setdefault("tasks_by_id", {})[task.task_id] = replace(task, report_ids=list(task.report_ids))
     if commit:
         db.commit()
     else:
@@ -176,13 +201,20 @@ def save_task(db: Session, task: InspectionTask, *, commit: bool = False) -> Ins
 
 
 def get_task(db: Session, task_id: int) -> InspectionTask | None:
+    if db.info.get("fast_sim") and "tasks_by_id" in db.info:
+        cached = db.info["tasks_by_id"].get(task_id)
+        if cached is not None:
+            return replace(cached, report_ids=list(cached.report_ids))
     row = db.get(AppMeta, _task_key(task_id))
     return _deserialize_task(row.value) if row is not None else None
 
 
 def list_tasks(db: Session, status: TaskStatus | None = None) -> list[InspectionTask]:
-    rows = db.scalars(select(AppMeta).where(AppMeta.key.like(f"{_TASK_PREFIX}%"))).all()
-    tasks = [_deserialize_task(row.value) for row in rows]
+    if db.info.get("fast_sim") and "tasks_by_id" in db.info:
+        tasks = [replace(t, report_ids=list(t.report_ids)) for t in db.info["tasks_by_id"].values()]
+    else:
+        rows = db.scalars(select(AppMeta).where(AppMeta.key.like(f"{_TASK_PREFIX}%"))).all()
+        tasks = [_deserialize_task(row.value) for row in rows]
     if status is not None:
         tasks = [t for t in tasks if t.status == status]
     tasks.sort(key=lambda t: (t.created_at, t.task_id))
@@ -242,6 +274,87 @@ def get_pre_splice_battery_used(db: Session, mission_id: int) -> float:
     return float(row.value) if row is not None else 0.0
 
 
+def record_survey_execution(db: Session, task_id: int, payload: dict[str, Any]) -> None:
+    """Persist closed-loop shared-gateway survey execution metrics for a task."""
+    _upsert_meta(db, f"{_SURVEY_EXEC_PREFIX}{task_id}", json.dumps(payload))
+    db.flush()
+
+
+def list_survey_executions(db: Session) -> dict[int, dict[str, Any]]:
+    """Return recorded closed-loop gateway survey outcomes keyed by task_id."""
+    rows = db.scalars(select(AppMeta).where(AppMeta.key.like(f"{_SURVEY_EXEC_PREFIX}%"))).all()
+    out: dict[int, dict[str, Any]] = {}
+    for row in rows:
+        tid = int(row.key.removeprefix(_SURVEY_EXEC_PREFIX))
+        out[tid] = json.loads(row.value)
+    return out
+
+
+def _apply_gateway_survey(
+    db: Session,
+    gateway: GatewayQueueSimulator,
+    *,
+    route: list[dict],
+    start_pos: tuple[float, float, float],
+    start_battery_pct: float,
+    t_event: datetime,
+    sim_origin: datetime,
+    tasks_for_bid: list[InspectionTask],
+    energy_cfg: EnergyConfig,
+) -> tuple[float, int | None]:
+    """Execute shared-gateway survey inference for every stop in `route`, returning (dwell_s, survey_frames)."""
+    arrivals = target_arrival_times_s(
+        route,
+        start_pos=start_pos,
+        start_battery_pct=start_battery_pct,
+        energy_cfg=energy_cfg,
+    )
+    base_t_s = max(0.0, sim_elapsed_s(sim_origin, t_event, energy_cfg))
+    total_dwell_s = 0.0
+    frames_counts: list[int] = []
+    remaining_tasks = list(tasks_for_bid)
+
+    for idx, (stop_xy, rel_arr_s) in enumerate(arrivals):
+        matched_task: InspectionTask | None = None
+        if remaining_tasks:
+            matched_task = min(remaining_tasks, key=lambda t: haversine_m((t.lat, t.lon), stop_xy))
+            remaining_tasks.remove(matched_task)
+        task_key = (
+            f"task-{matched_task.task_id}"
+            if matched_task is not None
+            else f"stop-{round(stop_xy[0], 5)}-{round(stop_xy[1], 5)}-{idx}"
+        )
+        abs_arr_s = base_t_s + rel_arr_s + total_dwell_s
+        exec_res = gateway.execute_survey(abs_arr_s, task_key=task_key)
+        gateway.register_projected_window(exec_res.arrival_s, exec_res.finish_s, task_key=task_key)
+        total_dwell_s += exec_res.total_dwell_s
+        frames_counts.append(min(MOCK.survey_points, max(1, exec_res.frames_used)))
+        if matched_task is not None:
+            record_survey_execution(
+                db,
+                matched_task.task_id,
+                {
+                    "task_id": matched_task.task_id,
+                    "frames_used": exec_res.frames_used,
+                    "queue_wait_s": exec_res.total_queue_wait_s,
+                    "service_s": exec_res.total_service_s,
+                    "downlink_s": exec_res.total_downlink_s,
+                    "total_dwell_s": exec_res.total_dwell_s,
+                    "peak_temp_c": exec_res.peak_temp_c,
+                    "throttled_s": exec_res.throttled_s,
+                    "early_exited": exec_res.early_exited,
+                    "ground_truth_positive": exec_res.ground_truth_positive,
+                    "confirmed": exec_res.confirmed,
+                    "imgsz_history": list(exec_res.imgsz_history),
+                },
+            )
+
+    avg_frames = (
+        max(1, min(MOCK.survey_points, round(sum(frames_counts) / len(frames_counts)))) if frames_counts else None
+    )
+    return round(total_dwell_s, 3), avg_frames
+
+
 def _sync_task_report_statuses(
     db: Session,
     task: InspectionTask,
@@ -281,6 +394,97 @@ def _pop_edge_failure(db: Session, mission_id: int) -> str | None:
     return reason
 
 
+def _live_flight_kwargs(m_start: MissionStart, gateway: GatewayQueueSimulator | None) -> dict[str, Any]:
+    """Launch-forecast dwell and frames for `estimate` / `telemetry_at` in live runs.
+
+    Modeled-gateway (paper) runs keep their original fault handling so published numbers stay reproducible.
+    """
+    if gateway is not None:
+        return {}
+    return {
+        "extra_survey_dwell_s": m_start.extra_survey_dwell_s,
+        "max_survey_waypoints_per_stop": m_start.survey_frames,
+    }
+
+
+def mission_flight_estimate(db: Session, mission: Mission) -> RouteEstimate:
+    """The flight fixed at launch: route, start state and forecast survey dwell/frames."""
+    m_start = get_mission_start(db, mission)
+    return estimate(
+        mission.flight_plan.route,
+        start_battery_pct=m_start.battery_pct,
+        start_pos=m_start.pos,
+        **_live_flight_kwargs(m_start, None),
+    )
+
+
+def _complete_mission_tasks(db: Session, mission: Mission) -> None:
+    """Mark the finished mission's queue tasks completed and give their reports the mission's result."""
+    for task in get_tasks_for_mission(db, mission.id):
+        if task.status == TaskStatus.completed:
+            continue
+        task.status = TaskStatus.completed
+        save_task(db, task)
+        _sync_task_report_statuses(db, task, mission.report.status)
+
+
+def advance_mission(db: Session, mission: Mission, now: datetime) -> Mission:
+    """Move a flying mission to its state at `now` on the flight fixed at launch.
+
+    The duration includes the launch forecast (survey dwell and frames). When the flight is over the mission
+    completes through the shared Pi gateway (or the mock edge without one), exactly as `dispatch_tick` does.
+    Used by every read path (`app.routers.common.sync_mission`, `missions.py`). The mission's queue tasks are
+    closed by the next tick (`_complete_tasks_of_finished_missions`).
+    """
+    if mission.state not in FLYING_STATES or mission.started_at is None:
+        return mission
+    m_start = get_mission_start(db, mission)
+    flight = _live_flight_kwargs(m_start, None)
+    route = mission.flight_plan.route
+    duration = estimate(route, start_battery_pct=m_start.battery_pct, start_pos=m_start.pos, **flight).duration_s
+    elapsed = mission_elapsed_s(mission, now)  # simulated seconds (SIM_TIME_SCALE)
+    if elapsed >= duration - ENERGY.time_epsilon_s:
+        complete_mission_hil_or_sync(db, mission, mission.started_at + sim_delta(duration, ENERGY))
+        return mission
+    sample = telemetry_at(
+        route,
+        elapsed,
+        mission.flight_plan.drone_id,
+        mission_home(),
+        start_battery_pct=m_start.battery_pct,
+        start_pos=m_start.pos,
+        **flight,
+    )
+    state = MissionState(sample["state"])
+    if state in FLYING_STATES and state != mission.state:
+        mission.state = state
+        db.commit()
+    return mission
+
+
+def forecast_manual_launch(db: Session, mission: Mission, start: MissionStart, now: datetime) -> MissionStart:
+    """`start` with the launch forecast added, for a monitor-launched mission (unchanged without a Pi)."""
+    live_url = _live_launch_url(db, mission.flight_plan.drone_id)
+    if live_url is None:
+        return start
+    report = mission.report
+    task = InspectionTask(report.id, report.lat, report.lon, TaskStatus.dispatched, now, now, [report.id])
+    dwell_s, frames, record = _forecast_live_survey(
+        db,
+        live_url,
+        route=mission.flight_plan.route,
+        start_pos=start.pos,
+        start_battery_pct=start.battery_pct,
+        t_event=now,
+        tasks=[task],
+        energy_cfg=ENERGY,
+        mission_id=mission.id,
+    )
+    if record is not None:
+        _store_edge_forecast(db, mission.id, record)
+    return replace(start, extra_survey_dwell_s=dwell_s, survey_frames=frames)
+
+
 def _fail_mission_edge(
     db: Session,
     mission: Mission,
@@ -288,6 +492,9 @@ def _fail_mission_edge(
     reason: str,
     fleet_cfg: FleetConfig,
     energy_cfg: EnergyConfig,
+    *,
+    gateway: GatewayQueueSimulator | None = None,
+    sim_origin: datetime | None = None,
 ) -> None:
     m_start = get_mission_start(db, mission, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
     est = estimate(
@@ -295,6 +502,7 @@ def _fail_mission_edge(
         start_battery_pct=m_start.battery_pct,
         start_pos=m_start.pos,
         cfg=energy_cfg,
+        **_live_flight_kwargs(m_start, gateway),
     )
     elapsed_s = (
         max(0.0, sim_elapsed_s(_utc(mission.started_at), t_event, energy_cfg))
@@ -310,6 +518,7 @@ def _fail_mission_edge(
         start_battery_pct=m_start.battery_pct,
         start_pos=m_start.pos,
         energy_cfg=energy_cfg,
+        **_live_flight_kwargs(m_start, gateway),
     )
     record_mission_end(
         db,
@@ -328,7 +537,10 @@ def _fail_mission_edge(
         report_id=mission.report_id,
     )
 
+    after_s = max(0.0, sim_elapsed_s(_utc(sim_origin), _utc(t_event), energy_cfg)) if sim_origin is not None else 0.0
     for task in get_tasks_for_mission(db, mission.id):
+        if gateway is not None:
+            gateway.cancel_task_reservations(f"task-{task.task_id}", after_s=after_s)
         if task.retries < fleet_cfg.max_task_retries:
             task.retries += 1
             task.status = TaskStatus.queued
@@ -418,6 +630,9 @@ def _handle_offline_flying_missions(
     now: datetime,
     fleet_cfg: FleetConfig,
     energy_cfg: EnergyConfig,
+    *,
+    gateway: GatewayQueueSimulator | None = None,
+    sim_origin: datetime | None = None,
 ) -> None:
     active = list(
         db.scalars(
@@ -441,6 +656,7 @@ def _handle_offline_flying_missions(
             start_battery_pct=m_start.battery_pct,
             start_pos=m_start.pos,
             energy_cfg=energy_cfg,
+            **_live_flight_kwargs(m_start, gateway),
         )
         record_mission_end(
             db,
@@ -458,7 +674,13 @@ def _handle_offline_flying_missions(
             drone_id=drone_id,
             report_id=m.report_id,
         )
-        _requeue_mission_task(db, m, now, decided_by="system", reason=f"Drone {drone_id} went offline")
+        requeued = _requeue_mission_task(db, m, now, decided_by="system", reason=f"Drone {drone_id} went offline")
+        if gateway is not None:
+            after_s = (
+                max(0.0, sim_elapsed_s(_utc(sim_origin), _utc(now), energy_cfg)) if sim_origin is not None else 0.0
+            )
+            for t in requeued:
+                gateway.cancel_task_reservations(f"task-{t.task_id}", after_s=after_s)
         db.flush()
 
 
@@ -546,8 +768,12 @@ def _allocate_at(
     energy_cfg: EnergyConfig,
     *,
     allocator: str | None = None,
+    allocator_obj: Allocator | None = None,
+    gateway: GatewayQueueSimulator | None = None,
+    sim_origin: datetime | None = None,
 ) -> list[Mission]:
-    """Assign eligible queued or held tasks using the configured allocator, behind the safety gate.
+    """Assign eligible queued or held tasks with the configured allocator (`baseline`, `auction`, `insertion`,
+    `cta`), behind the safety gate.
 
     A task the gate blocks (weather, battery) becomes `held` with a reason; it is retried on every tick and
     launches by itself once the gate says go. Every launch and every new hold goes to the decision log."""
@@ -555,10 +781,25 @@ def _allocate_at(
     if not eligible:
         return []
 
-    alloc = get_allocator(allocator or fleet_cfg.allocator)
+    alloc = allocator_obj if allocator_obj is not None else get_allocator(allocator or fleet_cfg.allocator)
     fleet = get_fleet_state(db, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
     gate = SafetyGate(db, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
-    winning_bids = alloc.allocate(db, eligible, fleet, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg, gate=gate)
+    if gateway is not None and hasattr(alloc, "allocate_with_gateway"):
+        winning_bids = alloc.allocate_with_gateway(  # type: ignore[attr-defined]
+            db,
+            eligible,
+            fleet,
+            t_event,
+            gateway=gateway,
+            sim_origin=sim_origin or t_event,
+            fleet_cfg=fleet_cfg,
+            energy_cfg=energy_cfg,
+            gate=gate,
+        )
+    else:
+        winning_bids = alloc.allocate(
+            db, eligible, fleet, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg, gate=gate
+        )
 
     planner = FlightPlanner(energy=energy_cfg, fleet=fleet_cfg)
     by_id = {t.task_id: t for t in eligible}
@@ -587,12 +828,59 @@ def _allocate_at(
                 start_battery_pct=bid.start_battery_pct,
                 return_to_home=False,
             )
+            # Only run gateway inference for the newly spliced task(s); retain existing dwell for prior stops.
+            if gateway is not None:
+                counted_ids = set(list_survey_executions(db))
+            else:
+                prev_forecast = get_edge_forecast(db, mission.id)
+                counted_ids = {s["task_id"] for s in prev_forecast["stops"]} if prev_forecast else set()
+            new_only = [t for t in tasks_for_bid if t.task_id not in counted_ids]
+            if gateway is not None and new_only:
+                added_dwell, added_frames = _apply_gateway_survey(
+                    db,
+                    gateway,
+                    route=new_prop.route,
+                    start_pos=bid.start_pos,
+                    start_battery_pct=bid.start_battery_pct,
+                    t_event=t_event,
+                    sim_origin=sim_origin or t_event,
+                    tasks_for_bid=new_only,
+                    energy_cfg=energy_cfg,
+                )
+                extra_dwell = round(prev_start.extra_survey_dwell_s + added_dwell, 3)
+                survey_frames = added_frames or prev_start.survey_frames
+            elif new_only and (live_url := _live_launch_url(db, bid.drone_id)):
+                added_dwell, added_frames, forecast = _forecast_live_survey(
+                    db,
+                    live_url,
+                    route=new_prop.route,
+                    start_pos=bid.start_pos,
+                    start_battery_pct=bid.start_battery_pct,
+                    t_event=t_event,
+                    tasks=new_only,
+                    energy_cfg=energy_cfg,
+                    mission_id=mission.id,
+                )
+                extra_dwell = round(prev_start.extra_survey_dwell_s + added_dwell, 3)
+                survey_frames = added_frames or prev_start.survey_frames
+                if forecast is not None:
+                    _store_edge_forecast(db, mission.id, forecast)
+            else:
+                extra_dwell = prev_start.extra_survey_dwell_s
+                survey_frames = prev_start.survey_frames
             mission.flight_plan.route = list(new_prop.route)
             mission.started_at = t_event
             record_mission_start(
                 db,
                 mission,
-                MissionStart(bid.start_pos[0], bid.start_pos[1], bid.start_pos[2], bid.start_battery_pct),
+                MissionStart(
+                    bid.start_pos[0],
+                    bid.start_pos[1],
+                    bid.start_pos[2],
+                    bid.start_battery_pct,
+                    extra_survey_dwell_s=extra_dwell,
+                    survey_frames=survey_frames,
+                ),
             )
             combined_reports = get_plan_reports(db, mission.flight_plan_id) + [
                 rid for t in tasks_for_bid for rid in t.report_ids
@@ -619,6 +907,32 @@ def _allocate_at(
             start_battery_pct=bid.start_battery_pct,
             return_to_home=False,
         )
+        forecast: dict[str, Any] | None = None
+        if gateway is not None:
+            extra_dwell, survey_frames = _apply_gateway_survey(
+                db,
+                gateway,
+                route=proposal.route,
+                start_pos=bid.start_pos,
+                start_battery_pct=bid.start_battery_pct,
+                t_event=t_event,
+                sim_origin=sim_origin or t_event,
+                tasks_for_bid=tasks_for_bid,
+                energy_cfg=energy_cfg,
+            )
+        elif live_url := _live_launch_url(db, bid.drone_id):
+            extra_dwell, survey_frames, forecast = _forecast_live_survey(
+                db,
+                live_url,
+                route=proposal.route,
+                start_pos=bid.start_pos,
+                start_battery_pct=bid.start_battery_pct,
+                t_event=t_event,
+                tasks=tasks_for_bid,
+                energy_cfg=energy_cfg,
+            )
+        else:
+            extra_dwell, survey_frames = 0.0, None
         plan = FlightPlan(
             report_id=tasks_for_bid[0].task_id,
             drone_id=bid.drone_id,
@@ -644,8 +958,17 @@ def _allocate_at(
         record_mission_start(
             db,
             mission,
-            MissionStart(bid.start_pos[0], bid.start_pos[1], bid.start_pos[2], bid.start_battery_pct),
+            MissionStart(
+                bid.start_pos[0],
+                bid.start_pos[1],
+                bid.start_pos[2],
+                bid.start_battery_pct,
+                extra_survey_dwell_s=extra_dwell,
+                survey_frames=survey_frames,
+            ),
         )
+        if forecast is not None:
+            _store_edge_forecast(db, mission.id, forecast)
         record_plan_reports(db, plan.id, [rid for t in tasks_for_bid for rid in t.report_ids])
         _mark_tasks_dispatched(
             db,
@@ -661,6 +984,351 @@ def _allocate_at(
 
     _update_holds(db, eligible, launched_task_ids, gate, t_event)
     return dispatched
+
+
+def _live_gateway_url(db: Session, drone_id: str) -> str | None:
+    """The real Pi worker URL when this drone's frames go to it, else None.
+
+    Offline scenario/paper runs (`offline_sim` / `fast_sim` sessions) simulate the gateway and never call the Pi.
+    """
+    if db.info.get("offline_sim") or db.info.get("fast_sim"):
+        return None
+    worker_url = os.getenv("PI_WORKER_URL") or EDGE_WORKER.worker_url
+    if not worker_url:
+        return None
+    if not (EDGE_WORKER.shared_gateway or drone_id == EDGE_WORKER.pi_drone_id):
+        return None
+    return worker_url
+
+
+def _live_launch_url(db: Session, drone_id: str) -> str | None:
+    """Pi URL when a live launch should forecast its gateway survey (live orbits only), else None."""
+    return _live_gateway_url(db, drone_id) if EDGE_WORKER.live_orbit else None
+
+
+def _read_pi_health(worker_url: str) -> dict[str, Any] | None:
+    """The Pi worker's /health (temperature, queue depth), or None if it does not answer in time."""
+    try:
+        with httpx.Client(
+            base_url=worker_url.rstrip("/"), timeout=EDGE_WORKER.health_timeout_s, trust_env=False
+        ) as client:
+            res = client.get("/health")
+            res.raise_for_status()
+            return dict(res.json())
+    except Exception as exc:
+        log.warning("Pi gateway /health unavailable at launch (%s); forecasting from an idle Pi", exc)
+        return None
+
+
+def get_edge_forecast(db: Session, mission_id: int) -> dict[str, Any] | None:
+    """Launch forecast of survey dwell and frames stored for a live mission."""
+    row = db.get(AppMeta, f"{_EDGE_FORECAST_PREFIX}{mission_id}")
+    return json.loads(row.value) if row is not None else None
+
+
+def _live_forecast_windows(
+    db: Session, t_event: datetime, exclude_mission_id: int | None = None
+) -> list[tuple[float, float, str]]:
+    """Forecast survey windows of other flying missions still ahead of `t_event`, in simulated seconds from it.
+
+    Windows are stored as wall-clock epochs (like every stored time); offsets are converted with the sim clock.
+    """
+    flying_ids = db.scalars(select(Mission.id).where(Mission.state.in_(FLYING_STATES))).all()
+    t0 = _utc(t_event).timestamp()
+    out: list[tuple[float, float, str]] = []
+    for mission_id in flying_ids:
+        record = get_edge_forecast(db, mission_id) if mission_id != exclude_mission_id else None
+        for start_epoch, end_epoch, task_key in (record or {}).get("windows", []):
+            if end_epoch > t0:
+                out.append((sim_seconds(start_epoch - t0), sim_seconds(end_epoch - t0), str(task_key)))
+    return out
+
+
+def _forecast_live_survey(
+    db: Session,
+    worker_url: str,
+    *,
+    route: list[dict],
+    start_pos: tuple[float, float, float],
+    start_battery_pct: float,
+    t_event: datetime,
+    tasks: list[InspectionTask],
+    energy_cfg: EnergyConfig,
+    mission_id: int | None = None,
+) -> tuple[float, int | None, dict[str, Any] | None]:
+    """Forecast gateway dwell and early-exit frames for `tasks` at launch: (extra_dwell_s, survey_frames, record).
+
+    Uses the same gateway model as the offline runs (Pi-fitted thermal parameters and vision calibration),
+    started from the Pi's live temperature and the forecast windows of other live missions. The result goes into
+    the mission's start values, so its duration and battery are fixed at launch. Any error gives no forecast.
+    """
+    try:
+        from edge.thermal_model import GatewayQueueSimulator, ThermalParams, VisionCalibration
+
+        health = _read_pi_health(worker_url)
+        temp_c = health.get("temp_c") if health else None
+        params_p, vision_p = EDGE_WORKER.thermal_params_path, EDGE_WORKER.vision_calibration_path
+        params = ThermalParams.from_json(params_p) if params_p.is_file() else ThermalParams()
+        vision = VisionCalibration.from_json(vision_p) if vision_p.is_file() else VisionCalibration()
+        sim = GatewayQueueSimulator(
+            params=params,
+            vision=vision,
+            initial_temp_c=float(temp_c) if temp_c is not None else None,
+            energy_cfg=energy_cfg,
+        )
+        for start_s, end_s, task_key in _live_forecast_windows(db, t_event, exclude_mission_id=mission_id):
+            sim.register_projected_window(start_s, end_s, task_key=task_key)
+
+        arrivals = target_arrival_times_s(
+            route, start_pos=start_pos, start_battery_pct=start_battery_pct, energy_cfg=energy_cfg
+        )
+        if not arrivals:
+            return 0.0, None, None
+        # Each task is surveyed at the route stop nearest to it; forecast in flight order.
+        stop_of = {
+            t.task_id: min(range(len(arrivals)), key=lambda i, t=t: haversine_m((t.lat, t.lon), arrivals[i][0]))
+            for t in tasks
+        }
+        t0_epoch = _utc(t_event).timestamp()
+        total_dwell_s = 0.0
+        stops: list[dict[str, Any]] = []
+        windows: list[list[Any]] = []
+        for task in sorted(tasks, key=lambda t: arrivals[stop_of[t.task_id]][1]):
+            arrival_s = arrivals[stop_of[task.task_id]][1] + total_dwell_s
+            fc = sim.forecast_survey(arrival_s)
+            key = f"task-{task.task_id}"
+            sim.register_projected_window(arrival_s, arrival_s + fc.total_dwell_s, task_key=key)
+            total_dwell_s += fc.total_dwell_s
+            start_wall = t0_epoch + wall_seconds(arrival_s, energy_cfg)
+            windows.append([start_wall, start_wall + wall_seconds(fc.total_dwell_s, energy_cfg), key])
+            stops.append(
+                {
+                    "task_id": task.task_id,
+                    "arrival_s": round(arrival_s, 3),
+                    "dwell_s": fc.total_dwell_s,
+                    "queue_wait_s": fc.queue_wait_s,
+                    "service_s": fc.service_s,
+                    "expected_frames": fc.expected_frames,
+                    "imgsz": fc.chosen_imgsz,
+                    "end_temp_c": fc.end_temp_c,
+                }
+            )
+        mean_frames = sum(s["expected_frames"] for s in stops) / len(stops)
+        survey_frames = max(1, min(MOCK.survey_points, round(mean_frames)))
+        record = {
+            "launched_at": _utc(t_event).isoformat(),
+            "pi_temp_c": temp_c,
+            "telemetry": "live" if health else "unavailable",
+            "thermal_params_calibrated": params.calibrated,
+            "vision_calibrated": vision.calibrated,
+            "extra_survey_dwell_s": round(total_dwell_s, 3),
+            "survey_frames": survey_frames,
+            "stops": stops,
+            "windows": windows,
+        }
+        return round(total_dwell_s, 3), survey_frames, record
+    except Exception as exc:
+        log.warning("Launch survey forecast failed (%s); using the energy model without gateway dwell", exc)
+        return 0.0, None, None
+
+
+def _store_edge_forecast(db: Session, mission_id: int, record: dict[str, Any]) -> None:
+    """Save a launch forecast; a spliced task adds its stops and windows to the mission's existing forecast."""
+    prev = get_edge_forecast(db, mission_id)
+    if prev is not None:
+        record = {
+            **record,
+            "extra_survey_dwell_s": round(prev["extra_survey_dwell_s"] + record["extra_survey_dwell_s"], 3),
+            "stops": prev["stops"] + record["stops"],
+            "windows": prev["windows"] + record["windows"],
+        }
+    _upsert_meta(db, f"{_EDGE_FORECAST_PREFIX}{mission_id}", json.dumps(record))
+
+
+def _report_frame(report: Report) -> Path | None:
+    """The report photo on disk (uploaded media first, then the seed copy), or None."""
+    if not report.photo_path:
+        return None
+    photo_rel = Path(report.photo_path)
+    for candidate in (PATHS.media_dir / photo_rel, MOCK.media_seed_dir / photo_rel.name):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _orbit_frames(report: Report, n_frames: int) -> tuple[list[Path], str]:
+    """Recorded aerial views sent to the gateway at each survey waypoint, and where they came from.
+
+    With `HIL_ORBIT_SITES_DIR` / `EDGE_WORKER.orbit_sites_dir` set to a `scripts/build_hil_sites.py` folder, the
+    report maps to one site by id and that site's views are used. Otherwise the report photo stands in for every
+    waypoint (mock: the Pi sees the same frame each time, so early exit decides after `early_exit_min_hits` frames).
+    """
+    sites_dir_raw = os.getenv("HIL_ORBIT_SITES_DIR") or EDGE_WORKER.orbit_sites_dir
+    if sites_dir_raw:
+        sites_dir = Path(sites_dir_raw)
+        try:
+            sites = json.loads((sites_dir / "manifest.json").read_text(encoding="utf-8"))["sites"]
+        except (OSError, ValueError, KeyError) as exc:
+            log.warning("Orbit sites manifest unreadable in %s (%s); using the report photo", sites_dir, exc)
+            sites = []
+        if sites:
+            site = sites[report.id % len(sites)]
+            views = [sites_dir / str(site["site_id"]) / str(v) for v in site.get("views", [])]
+            frames = [p for p in views if p.is_file()][:n_frames]
+            if frames:
+                return frames, f"site:{site['site_id']}"
+    photo = _report_frame(report)
+    return ([photo] * n_frames if photo is not None else []), "report_photo"
+
+
+def get_edge_orbit(db: Session, mission_id: int) -> dict[str, Any] | None:
+    """Survey-orbit summary stored when a mission completed through the shared Pi gateway."""
+    row = db.get(AppMeta, f"{_EDGE_ORBIT_PREFIX}{mission_id}")
+    return json.loads(row.value) if row is not None else None
+
+
+def _run_survey_orbit(
+    db: Session,
+    hil: EdgeWorkerClient,
+    mission: Mission,
+    server: list[dict],
+    frames: list[Path],
+    source: str,
+) -> list[dict]:
+    """Fly the survey orbit against the shared Pi: GCS early exit, Pi resolution/thread governor.
+
+    Returns the edge detections to store: all orbit detections when the orbit confirms damage, else none.
+    If the Pi fails mid-orbit, falls back to the mock edge (logged, never silent).
+    """
+    report = mission.report
+    try:
+        orbit = hil.infer_survey_orbit(
+            f"{mission.flight_plan.drone_id}-m{mission.id}",  # label only: makes frame ids unique per mission
+            frames,
+            (report.lat, report.lon),
+            altitude_m=mission.flight_plan.altitude_m,
+            policy=AdaptiveEdgePolicy(THERMAL_EDGE),
+        )
+    except Exception as exc:
+        log.warning("Pi gateway orbit failed for mission %s (%s); falling back to mock edge", mission.id, exc)
+        _upsert_meta(
+            db, f"{_EDGE_ORBIT_PREFIX}{mission.id}", json.dumps({"source": source, "fallback": True, "error": str(exc)})
+        )
+        return edge_results(server, (report.lat, report.lon), altitude_m=mission.flight_plan.altitude_m)
+
+    summary = {
+        "source": source,
+        "fallback": False,
+        "frames_available": len(frames),
+        "frames_used": orbit.frames_used,
+        "early_exited": orbit.early_exited,
+        "confirmed": orbit.confirmed,
+        "imgsz_history": list(orbit.imgsz_history),
+        "total_latency_ms": orbit.total_latency_ms,
+        "total_queue_wait_ms": orbit.total_queue_wait_ms,
+        "peak_temp_c": orbit.peak_temp_c,
+        # Measured Pi time (service + queue, no downlink) next to the launch forecast that set duration/battery.
+        "measured_pi_s": round((orbit.total_latency_ms + orbit.total_queue_wait_ms) / 1000.0, 3),
+    }
+    forecast = get_edge_forecast(db, mission.id)
+    if forecast is not None:
+        summary["forecast_dwell_s"] = forecast["extra_survey_dwell_s"]
+        summary["forecast_frames"] = forecast["survey_frames"]
+    _upsert_meta(db, f"{_EDGE_ORBIT_PREFIX}{mission.id}", json.dumps(summary))
+    return orbit.detections if orbit.confirmed else []
+
+
+def _claim_pi_completion(db: Session, mission: Mission) -> bool:
+    """Take the one right to run this mission's Pi orbit; False when another request already holds it.
+
+    The dashboard polls several read endpoints that each finish a due mission, and the orbit takes seconds,
+    so without this every poll in that window would send the orbit to the Pi again. The claim is an AppMeta
+    row with a unique key, committed before the Pi is called: the INSERT succeeds for exactly one caller. A
+    claim older than `EDGE_WORKER.orbit_claim_timeout_s` (wall clock) is treated as crashed and taken over.
+    """
+    key = f"{_EDGE_CLAIM_PREFIX}{mission.id}"
+    stamp = datetime.now(UTC)
+    db.commit()  # the rollback below must not discard the caller's pending work
+    row = db.get(AppMeta, key, populate_existing=True)
+    claimed = False
+    if row is None:
+        db.add(AppMeta(key=key, value=stamp.isoformat()))
+        try:
+            db.commit()
+            claimed = True
+        except IntegrityError:  # another request inserted it first
+            db.rollback()
+            row = db.get(AppMeta, key, populate_existing=True)
+            if row is None:  # gone again (database reset): let the next poll retry
+                return False
+    if not claimed:
+        assert row is not None
+        age_s = (stamp - datetime.fromisoformat(row.value)).total_seconds()
+        if age_s < EDGE_WORKER.orbit_claim_timeout_s:
+            return False
+        taken = db.execute(
+            update(AppMeta)
+            .where(AppMeta.key == key, AppMeta.value == row.value)
+            .values(value=stamp.isoformat())
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if taken.rowcount != 1:
+            return False
+        log.warning("Pi orbit claim for mission %s was %.0f s old; taking it over", mission.id, age_s)
+    db.refresh(mission)  # another request may have completed it before our claim
+    return mission.state in FLYING_STATES
+
+
+def complete_mission_hil_or_sync(
+    db: Session, mission: Mission, finished_at: datetime, *, use_hil: bool = True
+) -> Mission:
+    """Complete a finished mission via the shared ground-station Pi gateway (`PI_WORKER_URL`) or mock edge.
+
+    With the Pi, only the request that wins `_claim_pi_completion` runs the orbit; the others return the
+    mission unchanged (still flying) and see it done once the orbit ends.
+    """
+    if mission.state not in FLYING_STATES:
+        return mission
+    report = mission.report
+    server = [
+        {
+            "id": d.id,
+            "cls": d.cls,
+            "confidence": d.confidence,
+            "box_xyxy": d.box_xyxy,
+            "flagged_wrong": d.flagged_wrong,
+        }
+        for d in report.detections
+    ]
+
+    worker_url = _live_gateway_url(db, mission.flight_plan.drone_id)
+    if use_hil and worker_url:
+        if not _claim_pi_completion(db, mission):
+            return mission
+        hil = EdgeWorkerClient(cfg=replace(EDGE_WORKER, worker_url=worker_url), shared_gateway=True)
+        try:
+            frames, source = (
+                _orbit_frames(report, THERMAL_EDGE.max_survey_frames) if EDGE_WORKER.live_orbit else ([], "")
+            )
+            if frames:
+                edge = _run_survey_orbit(db, hil, mission, server, frames, source)
+            else:
+                edge, _ = hil.infer_mission(
+                    mission.flight_plan.drone_id,
+                    server,
+                    (report.lat, report.lon),
+                    altitude_m=mission.flight_plan.altitude_m,
+                    frame_path=_report_frame(report),
+                )
+        finally:
+            hil.close()
+        complete_mission(db, mission, finished_at, edge)
+        return mission
+
+    edge = edge_results(server, (report.lat, report.lon), altitude_m=mission.flight_plan.altitude_m)
+    complete_mission(db, mission, finished_at, edge)
+    return mission
 
 
 def _complete_tasks_of_finished_missions(db: Session) -> None:
@@ -685,6 +1353,9 @@ def dispatch_tick(
     now: datetime | None = None,
     *,
     allocator: str | None = None,
+    allocator_obj: Allocator | None = None,
+    gateway: GatewayQueueSimulator | None = None,
+    sim_origin: datetime | None = None,
     fleet_cfg: FleetConfig = FLEET,
     energy_cfg: EnergyConfig = ENERGY,
     weather_check: bool = True,
@@ -695,7 +1366,15 @@ def dispatch_tick(
     `weather_check=False` skips the mid-flight recall check (used by the tick nested inside a recall)."""
     with _TICK_LOCK:
         return _dispatch_tick(
-            db, now, allocator=allocator, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg, weather_check=weather_check
+            db,
+            now,
+            allocator=allocator,
+            allocator_obj=allocator_obj,
+            gateway=gateway,
+            sim_origin=sim_origin,
+            fleet_cfg=fleet_cfg,
+            energy_cfg=energy_cfg,
+            weather_check=weather_check,
         )
 
 
@@ -704,6 +1383,9 @@ def _dispatch_tick(
     now: datetime | None,
     *,
     allocator: str | None,
+    allocator_obj: Allocator | None,
+    gateway: GatewayQueueSimulator | None,
+    sim_origin: datetime | None,
     fleet_cfg: FleetConfig,
     energy_cfg: EnergyConfig,
     weather_check: bool,
@@ -711,8 +1393,11 @@ def _dispatch_tick(
     t_now = _utc(now or now_utc())
     dispatched: list[Mission] = []
 
+    if gateway is not None and sim_origin is not None:
+        gateway.prune_windows_before(max(0.0, sim_elapsed_s(_utc(sim_origin), t_now, energy_cfg)))
+
     _complete_tasks_of_finished_missions(db)
-    _handle_offline_flying_missions(db, t_now, fleet_cfg, energy_cfg)
+    _handle_offline_flying_missions(db, t_now, fleet_cfg, energy_cfg, gateway=gateway, sim_origin=sim_origin)
     if weather_check:
         mid_flight_check(db, t_now, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
 
@@ -725,16 +1410,29 @@ def _dispatch_tick(
             ).all()
         )
         ready_missions: list[tuple[datetime, Mission]] = []
+        use_fast = bool(db.info.get("fast_sim"))
+        active_cache = db.info.setdefault("active_est_cache", {}) if use_fast else None
         for m in active:
             assert m.started_at is not None
-            m_start = get_mission_start(db, m, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
-            est = estimate(
-                m.flight_plan.route,
-                start_battery_pct=m_start.battery_pct,
-                start_pos=m_start.pos,
-                cfg=energy_cfg,
-            )
-            m_end = _utc(m.started_at) + sim_delta(est.duration_s, energy_cfg)
+            started_utc = _utc(m.started_at)
+            route = m.flight_plan.route
+            c_key = (m.id, started_utc, len(route), energy_cfg, fleet_cfg) if active_cache is not None else None
+            cached_pair = active_cache.get(c_key) if (active_cache is not None and c_key is not None) else None
+            if cached_pair is not None:
+                m_start, est = cached_pair
+            else:
+                m_start = get_mission_start(db, m, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
+                est = estimate(
+                    route,
+                    start_battery_pct=m_start.battery_pct,
+                    start_pos=m_start.pos,
+                    cfg=energy_cfg,
+                    extra_survey_dwell_s=m_start.extra_survey_dwell_s,
+                    max_survey_waypoints_per_stop=m_start.survey_frames,
+                )
+                if active_cache is not None and c_key is not None:
+                    active_cache[c_key] = (m_start, est)
+            m_end = started_utc + sim_delta(est.duration_s, energy_cfg)
             if m_end <= t_now:
                 ready_missions.append((m_end, m))
         ready_missions.sort(key=lambda pair: (pair[0], pair[1].id))
@@ -754,7 +1452,16 @@ def _dispatch_tick(
 
         allocated_before_mission = False
         for avail_t in sorted(set(avail_times)):
-            dispatched_here = _allocate_at(db, avail_t, fleet_cfg, energy_cfg, allocator=allocator)
+            dispatched_here = _allocate_at(
+                db,
+                avail_t,
+                fleet_cfg,
+                energy_cfg,
+                allocator=allocator,
+                allocator_obj=allocator_obj,
+                gateway=gateway,
+                sim_origin=sim_origin,
+            )
             if dispatched_here:
                 dispatched.extend(dispatched_here)
                 allocated_before_mission = True
@@ -765,17 +1472,50 @@ def _dispatch_tick(
         if earliest_m_end is not None and earliest_m is not None:
             edge_reason = _pop_edge_failure(db, earliest_m.id)
             if edge_reason is not None:
-                _fail_mission_edge(db, earliest_m, earliest_m_end, edge_reason, fleet_cfg, energy_cfg)
+                _fail_mission_edge(
+                    db,
+                    earliest_m,
+                    earliest_m_end,
+                    edge_reason,
+                    fleet_cfg,
+                    energy_cfg,
+                    gateway=gateway,
+                    sim_origin=sim_origin,
+                )
             else:
-                sync_mission(db, earliest_m, earliest_m_end)
-                for task in get_tasks_for_mission(db, earliest_m.id):
-                    task.status = TaskStatus.completed
-                    save_task(db, task)
-                    _sync_task_report_statuses(db, task, earliest_m.report.status)
-            dispatched.extend(_allocate_at(db, earliest_m_end, fleet_cfg, energy_cfg, allocator=allocator))
+                # Episodes with a modeled gateway must stay independent of a configured Pi worker.
+                complete_mission_hil_or_sync(db, earliest_m, earliest_m_end, use_hil=gateway is None)
+                if earliest_m.state in FLYING_STATES:
+                    # Another request holds this mission's Pi orbit. Stop here so later events keep their order;
+                    # the next tick continues once that request has completed the mission.
+                    break
+                _complete_mission_tasks(db, earliest_m)
+            dispatched.extend(
+                _allocate_at(
+                    db,
+                    earliest_m_end,
+                    fleet_cfg,
+                    energy_cfg,
+                    allocator=allocator,
+                    allocator_obj=allocator_obj,
+                    gateway=gateway,
+                    sim_origin=sim_origin,
+                )
+            )
             continue
 
-        dispatched.extend(_allocate_at(db, t_now, fleet_cfg, energy_cfg, allocator=allocator))
+        dispatched.extend(
+            _allocate_at(
+                db,
+                t_now,
+                fleet_cfg,
+                energy_cfg,
+                allocator=allocator,
+                allocator_obj=allocator_obj,
+                gateway=gateway,
+                sim_origin=sim_origin,
+            )
+        )
         break
 
     db.commit()
@@ -790,6 +1530,9 @@ def enqueue_report(
     *,
     auto_dispatch: bool = True,
     allocator: str | None = None,
+    allocator_obj: Allocator | None = None,
+    gateway: GatewayQueueSimulator | None = None,
+    sim_origin: datetime | None = None,
     fleet_cfg: FleetConfig = FLEET,
     energy_cfg: EnergyConfig = ENERGY,
 ) -> InspectionTask:
@@ -839,7 +1582,16 @@ def enqueue_report(
     )
     save_task(db, task, commit=not auto_dispatch)
     if auto_dispatch:
-        dispatch_tick(db, t_now, allocator=allocator, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
+        dispatch_tick(
+            db,
+            t_now,
+            allocator=allocator,
+            allocator_obj=allocator_obj,
+            gateway=gateway,
+            sim_origin=sim_origin,
+            fleet_cfg=fleet_cfg,
+            energy_cfg=energy_cfg,
+        )
         return get_task(db, task.task_id) or task
     return task
 
@@ -873,6 +1625,9 @@ def recall_mission(
     reason: str = "Recalled by monitor",
     now: datetime | None = None,
     *,
+    allocator_obj: Allocator | None = None,
+    gateway: GatewayQueueSimulator | None = None,
+    sim_origin: datetime | None = None,
     fleet_cfg: FleetConfig = FLEET,
     energy_cfg: EnergyConfig = ENERGY,
     code: str = "monitor_recall",
@@ -892,6 +1647,7 @@ def recall_mission(
         start_battery_pct=m_start.battery_pct,
         start_pos=m_start.pos,
         cfg=energy_cfg,
+        **_live_flight_kwargs(m_start, gateway),
     )
     elapsed_s = max(0.0, sim_elapsed_s(_utc(mission.started_at), t_now, energy_cfg))
     if elapsed_s >= est.duration_s - energy_cfg.time_epsilon_s:
@@ -906,6 +1662,7 @@ def recall_mission(
         start_battery_pct=m_start.battery_pct,
         start_pos=m_start.pos,
         energy_cfg=energy_cfg,
+        **_live_flight_kwargs(m_start, gateway),
     )
     record_mission_end(
         db,
@@ -925,10 +1682,23 @@ def recall_mission(
         report_id=mission.report_id,
     )
 
-    _requeue_mission_task(
+    requeued = _requeue_mission_task(
         db, mission, t_now, decided_by="monitor" if code == "monitor_recall" else "system", reason=reason
     )
-    dispatch_tick(db, t_now, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg, weather_check=False)
+    if gateway is not None:
+        after_s = max(0.0, sim_elapsed_s(_utc(sim_origin), _utc(t_now), energy_cfg)) if sim_origin is not None else 0.0
+        for t in requeued:
+            gateway.cancel_task_reservations(f"task-{t.task_id}", after_s=after_s)
+    dispatch_tick(
+        db,
+        t_now,
+        allocator_obj=allocator_obj,
+        gateway=gateway,
+        sim_origin=sim_origin,
+        fleet_cfg=fleet_cfg,
+        energy_cfg=energy_cfg,
+        weather_check=False,
+    )
     db.commit()
     db.refresh(mission)
     return mission

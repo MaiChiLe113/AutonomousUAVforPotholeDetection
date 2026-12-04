@@ -15,16 +15,28 @@ from app.models import FLYING_STATES, Mission, Report, ReportStatus
 from app.services.fleet import (
     DroneState,
     DroneStatus,
+    get_mission_end,
     get_mission_start,
 )
 from app.services.flight_planner import FlightPlanner, OutOfServiceAreaError, extract_route_targets
 from app.services.safety import LaunchPoint, SafetyGate
 from app.services.simclock import sim_delta, sim_elapsed_s
-from config import ENERGY, FLEET, SCENARIOS, EnergyConfig, FleetConfig, ScenarioConfig
-from sim.energy import destination, estimate, haversine_m
+from config import (
+    ENERGY,
+    FLEET,
+    SCENARIOS,
+    THERMAL_EDGE,
+    EnergyConfig,
+    FleetConfig,
+    ScenarioConfig,
+    ThermalEdgeConfig,
+)
+from sim.energy import destination, estimate, haversine_m, phase_drain_pct_per_s
+from sim.mock_flight import telemetry_at
 
 if TYPE_CHECKING:
     from app.services.dispatcher import InspectionTask
+    from edge.thermal_model import GatewayQueueSimulator
 
 _BASE_EPS_M = 1.0
 _GROUND_ALT_EPS_M = 0.1
@@ -97,6 +109,7 @@ class Bid:
     insert_into_mission_id: int | None = None
     grouped_task_ids: tuple[int, ...] = ()
     ordered_targets: tuple[tuple[float, float], ...] = ()
+    rth_battery_pct: float | None = None
 
 
 class Allocator(Protocol):
@@ -338,6 +351,8 @@ def _project_drone(
         start_battery_pct=m_start.battery_pct,
         start_pos=m_start.pos,
         cfg=energy_cfg,
+        extra_survey_dwell_s=m_start.extra_survey_dwell_s,
+        max_survey_waypoints_per_stop=m_start.survey_frames,
     )
     m_end = _utc(mission.started_at) + sim_delta(est.duration_s, energy_cfg)
     rem_s = max(0.0, sim_elapsed_s(t_now, m_end, energy_cfg))
@@ -414,12 +429,7 @@ def _bid_from_state(
         return None
     if use_bat - rth.estimated_battery_pct < energy_cfg.reserve_pct:
         return None
-    transit_s = transit_to_target_s(
-        rth.route,
-        start_pos=use_pos,
-        start_battery_pct=use_bat,
-        energy_cfg=energy_cfg,
-    )
+    transit_s = rth.first_transit_s
     extra_s = max(0.0, rth.estimated_duration_s - rem_to_base_s)
     return Bid(
         task_id=task.task_id,
@@ -430,6 +440,7 @@ def _bid_from_state(
         start_battery_pct=use_bat,
         insertion_cost_s=use_t + extra_s,
         ordered_targets=((task.lat, task.lon),),
+        rth_battery_pct=rth.estimated_battery_pct,
     )
 
 
@@ -454,9 +465,10 @@ def _mid_leg_insertion_bid(
     if not near_route:
         return None
 
-    candidates: list[list[tuple[float, float]]] = [list(proj.rem_targets) + [tgt]]
-    if haversine_m(proj.live_pos[:2], tgt) < haversine_m(proj.live_pos[:2], proj.rem_targets[0]):
-        candidates.append([tgt] + list(proj.rem_targets))
+    rem_list = list(proj.rem_targets)
+    candidates: list[list[tuple[float, float]]] = [
+        rem_list[:pos] + [tgt] + rem_list[pos:] for pos in range(len(rem_list) + 1)
+    ]
 
     best_prop = None
     best_targets: list[tuple[float, float]] | None = None
@@ -501,6 +513,7 @@ def _mid_leg_insertion_bid(
         insertion_cost_s=extra_s,
         insert_into_mission_id=proj.active_mission_id,
         ordered_targets=tuple(best_targets),
+        rth_battery_pct=best_prop.estimated_battery_pct,
     )
 
 
@@ -618,19 +631,28 @@ class AuctionAllocator:
         ]
         if not projected or not tasks:
             return []
+        if not any(p.free_in_s == 0.0 or p.can_mid_leg_insert for p in projected):
+            return []
 
         unassigned = sorted(tasks, key=_task_order)
         immediate_bids: list[Bid] = []
+        bid_cache: dict[tuple[int, int], Bid | None] = {
+            (t.task_id, p.order): _candidate_bid(
+                t, p, planner, fleet_cfg, energy_cfg, re_tasking=active_retask, gate=gate
+            )
+            for t in unassigned
+            for p in projected
+        }
 
         while unassigned:
+            if not any(p.free_in_s == 0.0 or p.can_mid_leg_insert for p in projected):
+                break
             best_pair: (
                 tuple[tuple[int, float, float, datetime, int, int], InspectionTask, _ProjectedDrone, Bid] | None
             ) = None
             for task in unassigned:
                 for proj in projected:
-                    bid = _candidate_bid(
-                        task, proj, planner, fleet_cfg, energy_cfg, re_tasking=active_retask, gate=gate
-                    )
+                    bid = bid_cache[(task.task_id, proj.order)]
                     if bid is None:
                         continue
                     primary_score = round(bid.insertion_cost_s, 4) if active_retask else round(bid.arrival_s, 4)
@@ -691,6 +713,12 @@ class AuctionAllocator:
             win_proj.at_base_after_s, win_proj.at_base_bat = _base_recovery(
                 new_t, new_pos, new_bat, win_proj.base, energy_cfg
             )
+            if not any(p.free_in_s == 0.0 or p.can_mid_leg_insert for p in projected):
+                break
+            for t in unassigned:
+                bid_cache[(t.task_id, win_proj.order)] = _candidate_bid(
+                    t, win_proj, planner, fleet_cfg, energy_cfg, re_tasking=active_retask, gate=gate
+                )
 
         return immediate_bids
 
@@ -702,10 +730,295 @@ class InsertionAllocator(AuctionAllocator):
     re_tasking = True
 
 
+class CTADispatchAllocator(InsertionAllocator):
+    """Compute-, Thermal-, and Swap-Cliff-Aware Joint Multi-UAV Insertion Allocator.
+
+    Extends `InsertionAllocator` with:
+      1. Edge-gateway queue & thermal dwell forecasting (`use_queue_stagger`, `use_thermal_gov`):
+         prices projected shared-Pi queueing and thermal throttling at the candidate survey window,
+         staggering concurrent arrivals and enforcing RTH battery reserve including hover dwell.
+      2. Swap-cliff pricing (`use_swap_pricing`): explicitly penalizes bids that push landing SoC
+         across `energy_cfg.swap_below_pct` (triggering `swap_duration_s` downtime), steering tasks
+         to drones that either stay cleanly above the threshold or are already committed to swapping.
+      3. Full-position route insertion + multi-stop batching aligned with early-exit orbit expectations.
+    """
+
+    name = "cta"
+    re_tasking = True
+
+    def __init__(
+        self,
+        *,
+        use_thermal_gov: bool = True,
+        use_early_exit: bool = True,
+        use_swap_pricing: bool = True,
+        use_queue_stagger: bool = True,
+        use_dwell_forecast: bool = True,
+        allow_splice: bool = False,
+        allow_batching: bool = False,
+        thermal_cfg: ThermalEdgeConfig = THERMAL_EDGE,
+    ) -> None:
+        super().__init__(re_tasking=True)
+        self.use_thermal_gov = use_thermal_gov
+        self.use_early_exit = use_early_exit
+        self.use_swap_pricing = use_swap_pricing
+        self.use_queue_stagger = use_queue_stagger
+        self.use_dwell_forecast = use_dwell_forecast
+        self.allow_splice = allow_splice
+        self.allow_batching = allow_batching
+        self.thermal_cfg = thermal_cfg
+
+    def _swap_cliff_penalty_s(
+        self,
+        bid: Bid,
+        proj: _ProjectedDrone,
+        planner: FlightPlanner,
+        energy_cfg: EnergyConfig,
+        extra_dwell_s: float = 0.0,
+        landed_without_cache: dict[str, float] | None = None,
+    ) -> float:
+        if not self.use_swap_pricing:
+            return 0.0
+        if bid.rth_battery_pct is not None:
+            rth_bat = bid.rth_battery_pct
+        else:
+            targets = list(bid.ordered_targets) or []
+            if not targets:
+                return 0.0
+            try:
+                rth = planner.propose_multi(
+                    targets,
+                    drone_id=bid.drone_id,
+                    start_pos=bid.start_pos,
+                    start_battery_pct=bid.start_battery_pct,
+                    return_to_home=True,
+                )
+            except OutOfServiceAreaError:
+                return 0.0
+            rth_bat = rth.estimated_battery_pct
+        hover_bat = extra_dwell_s * phase_drain_pct_per_s("hover", energy_cfg)
+        landed_with = bid.start_battery_pct - rth_bat - hover_bat
+        if landed_with < energy_cfg.reserve_pct:
+            return float("inf")
+
+        # Determine whether the drone would already require a swap without this new task.
+        if landed_without_cache is not None and proj.drone_id in landed_without_cache:
+            landed_without = landed_without_cache[proj.drone_id]
+        elif _at_base_ground(proj.pos, proj.base):
+            landed_without = proj.battery_pct
+        else:
+            ret_est = estimate(
+                _return_route(proj.pos, proj.base),
+                start_battery_pct=proj.battery_pct,
+                start_pos=proj.pos,
+                cfg=energy_cfg,
+            )
+            landed_without = ret_est.end_battery_pct
+        if landed_without_cache is not None:
+            landed_without_cache[proj.drone_id] = landed_without
+
+        crosses_cliff = landed_without >= energy_cfg.swap_below_pct and landed_with < energy_cfg.swap_below_pct
+        if crosses_cliff:
+            return self.thermal_cfg.swap_cliff_weight * energy_cfg.swap_duration_s
+        return 0.0
+
+    def allocate_with_gateway(
+        self,
+        db: Session,
+        tasks: list[InspectionTask],
+        fleet: list[DroneState],
+        now: datetime,
+        *,
+        gateway: GatewayQueueSimulator | None = None,
+        sim_origin: datetime | None = None,
+        fleet_cfg: FleetConfig = FLEET,
+        energy_cfg: EnergyConfig = ENERGY,
+        gate: SafetyGate | None = None,
+    ) -> list[Bid]:
+        gate = gate or SafetyGate(db, now, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
+        energy_cfg = gate.energy_cfg  # wind-adjusted reserve checks
+        planner = FlightPlanner(energy=energy_cfg, fleet=fleet_cfg)
+        projected = [
+            p
+            for order, d in enumerate(fleet)
+            if (p := _project_drone(db, d, order, now, fleet_cfg, energy_cfg, re_tasking=True)) is not None
+        ]
+        if not projected or not tasks:
+            return []
+        if not self.allow_splice:
+            for p in projected:
+                p.can_mid_leg_insert = False
+        if not any(p.free_in_s == 0.0 or p.can_mid_leg_insert for p in projected):
+            return []
+
+        now_s = max(0.0, sim_elapsed_s(_utc(sim_origin), _utc(now), energy_cfg)) if sim_origin is not None else 0.0
+        unassigned = sorted(tasks, key=_task_order)
+        immediate_bids: list[Bid] = []
+        virtual_windows: list[tuple[float, float]] = []
+        landed_without_cache: dict[str, float] = {}
+        bid_cache: dict[tuple[int, int], Bid | None] = {
+            (t.task_id, p.order): _candidate_bid(
+                t, p, planner, fleet_cfg, energy_cfg, re_tasking=self.allow_splice, gate=gate
+            )
+            for t in unassigned
+            for p in projected
+        }
+
+        while unassigned:
+            if not any(p.free_in_s == 0.0 or p.can_mid_leg_insert for p in projected):
+                break
+            best_pair: (
+                tuple[tuple[float, float, datetime, int, int], InspectionTask, _ProjectedDrone, Bid] | None
+            ) = None
+            for task in unassigned:
+                for proj in projected:
+                    bid = bid_cache[(task.task_id, proj.order)]
+                    if bid is None:
+                        continue
+
+                    extra_dwell_s = 0.0
+                    queue_penalty_s = 0.0
+                    thermal_penalty_s = 0.0
+                    if gateway is not None and self.use_dwell_forecast:
+                        cand_arr_s = now_s + bid.arrival_s
+                        forecast = gateway.forecast_survey(cand_arr_s)
+                        extra_dwell_s = forecast.total_dwell_s
+                        # Account for virtual overlap with other immediate bids selected in this same tick.
+                        virt_overlap = sum(
+                            max(0.0, min(b, cand_arr_s + max(8.0, forecast.total_dwell_s)) - max(a, cand_arr_s))
+                            for a, b in virtual_windows
+                        )
+                        if self.use_queue_stagger:
+                            queue_penalty_s = self.thermal_cfg.queue_stagger_weight * (
+                                forecast.queue_wait_s
+                                + forecast.service_s
+                                + self.thermal_cfg.virtual_overlap_weight * virt_overlap
+                            )
+                        if self.use_thermal_gov and forecast.end_temp_c > self.thermal_cfg.t_warn_c:
+                            thermal_penalty_s = self.thermal_cfg.thermal_penalty_s_per_c * (
+                                forecast.end_temp_c - self.thermal_cfg.t_warn_c
+                            )
+
+                    swap_pen_s = self._swap_cliff_penalty_s(
+                        bid, proj, planner, energy_cfg, extra_dwell_s, landed_without_cache
+                    )
+                    if swap_pen_s == float("inf"):
+                        continue
+
+                    # Arrival-first cross-layer score: prevents naive insertion from starving idle drones
+                    # while balancing marginal route length, shared-gateway queue/thermal dwell, and swap cliffs.
+                    cta_score = round(
+                        bid.arrival_s
+                        + self.thermal_cfg.insertion_cost_weight * bid.insertion_cost_s
+                        + queue_penalty_s
+                        + thermal_penalty_s
+                        + swap_pen_s,
+                        4,
+                    )
+                    key = (cta_score, round(bid.arrival_s, 4), _utc(task.created_at), task.task_id, proj.order)
+                    if best_pair is None or key < best_pair[0]:
+                        best_pair = (key, task, proj, bid)
+
+            if best_pair is None:
+                break
+
+            _, win_task, win_proj, win_bid = best_pair
+            unassigned.remove(win_task)
+
+            grouped_ids = (win_task.task_id,)
+            targets = win_bid.ordered_targets or ((win_task.lat, win_task.lon),)
+            # Only batch extra nearby stops when enabled and no other drone is currently idle.
+            other_idle = any(p is not win_proj and p.free_in_s == 0.0 for p in projected)
+            if (
+                self.allow_batching
+                and not other_idle
+                and win_bid.insert_into_mission_id is None
+                and win_bid.free_in_s == 0.0
+            ):
+                grouped_ids, targets, _ = _attach_nearby_stops(
+                    win_task, win_bid, unassigned, planner, fleet_cfg, energy_cfg
+                )
+
+            final_bid = replace(win_bid, grouped_task_ids=grouped_ids, ordered_targets=targets)
+            if final_bid.free_in_s == 0.0:
+                immediate_bids.append(final_bid)
+
+            survey_prop = planner.propose_multi(
+                list(targets),
+                drone_id=win_proj.drone_id,
+                start_pos=final_bid.start_pos,
+                start_battery_pct=final_bid.start_battery_pct,
+                return_to_home=False,
+            )
+            dwell_est_s = 0.0
+            if gateway is not None and self.use_dwell_forecast:
+                fc = gateway.forecast_survey(now_s + final_bid.arrival_s)
+                dwell_est_s = fc.total_dwell_s * len(targets)
+                win_start = now_s + final_bid.arrival_s
+                virtual_windows.append((win_start, win_start + max(10.0, dwell_est_s)))
+
+            last_wp = survey_prop.route[-1]
+            new_t = final_bid.free_in_s + survey_prop.estimated_duration_s + dwell_est_s
+            new_pos = (float(last_wp["lat"]), float(last_wp["lon"]), float(last_wp["alt"]))
+            dwell_bat = dwell_est_s * phase_drain_pct_per_s("hover", energy_cfg)
+            new_bat = max(0.0, final_bid.start_battery_pct - survey_prop.estimated_battery_pct - dwell_bat)
+            win_proj.free_in_s = new_t
+            win_proj.pos = new_pos
+            win_proj.battery_pct = new_bat
+            win_proj.can_mid_leg_insert = False
+            win_proj.active_mission_id = None
+            win_proj.rem_to_base_s = (
+                0.0
+                if _at_base_ground(new_pos, win_proj.base)
+                else estimate(
+                    _return_route(new_pos, win_proj.base),
+                    start_battery_pct=new_bat,
+                    start_pos=new_pos,
+                    cfg=energy_cfg,
+                ).duration_s
+            )
+            win_proj.at_base_after_s, win_proj.at_base_bat = _base_recovery(
+                new_t, new_pos, new_bat, win_proj.base, energy_cfg
+            )
+            landed_without_cache.pop(win_proj.drone_id, None)
+            if not any(p.free_in_s == 0.0 or p.can_mid_leg_insert for p in projected):
+                break
+            for t in unassigned:
+                bid_cache[(t.task_id, win_proj.order)] = _candidate_bid(
+                    t, win_proj, planner, fleet_cfg, energy_cfg, re_tasking=self.allow_splice, gate=gate
+                )
+
+        return immediate_bids
+
+    def allocate(
+        self,
+        db: Session,
+        tasks: list[InspectionTask],
+        fleet: list[DroneState],
+        now: datetime,
+        *,
+        fleet_cfg: FleetConfig = FLEET,
+        energy_cfg: EnergyConfig = ENERGY,
+        gate: SafetyGate | None = None,
+    ) -> list[Bid]:
+        return self.allocate_with_gateway(
+            db,
+            tasks,
+            fleet,
+            now,
+            gateway=None,
+            sim_origin=None,
+            fleet_cfg=fleet_cfg,
+            energy_cfg=energy_cfg,
+            gate=gate,
+        )
+
+
 _ALLOCATORS: dict[str, type[BaselineAllocator] | type[AuctionAllocator]] = {
     "baseline": BaselineAllocator,
     "auction": AuctionAllocator,
     "insertion": InsertionAllocator,
+    "cta": CTADispatchAllocator,
 }
 
 
@@ -782,25 +1095,108 @@ def _total_battery_used(db: Session, fleet_cfg: FleetConfig, energy_cfg: EnergyC
                 start_battery_pct=m_start.battery_pct,
                 start_pos=m_start.pos,
                 cfg=energy_cfg,
+                extra_survey_dwell_s=m_start.extra_survey_dwell_s,
+                max_survey_waypoints_per_stop=m_start.survey_frames,
             )
-            total += est.battery_used_pct + get_pre_splice_battery_used(db, m.id)
-            end_pt = est.legs[-1].end
-            if not _at_base_ground(end_pt, base):
-                m_end = _utc(m.started_at) + sim_delta(est.duration_s, energy_cfg)
-                chained = (
-                    idx + 1 < len(missions)
-                    and missions[idx + 1].started_at is not None
-                    and abs((_utc(missions[idx + 1].started_at) - m_end).total_seconds()) <= 1e-6
+            stored_end = get_mission_end(db, m)
+            if stored_end is not None:
+                m_end = (
+                    _utc(m.finished_at)
+                    if m.finished_at is not None
+                    else _utc(m.started_at) + sim_delta(est.duration_s, energy_cfg)
                 )
-                if not chained:
-                    ret_est = estimate(
-                        _return_route(end_pt, base),
-                        start_battery_pct=est.end_battery_pct,
-                        start_pos=end_pt,
-                        cfg=energy_cfg,
-                    )
+                end_pt = stored_end.pos
+                end_bat = stored_end.battery_pct
+                total += max(0.0, m_start.battery_pct - end_bat) + get_pre_splice_battery_used(db, m.id)
+            else:
+                m_end = _utc(m.started_at) + sim_delta(est.duration_s, energy_cfg)
+                end_pt = est.legs[-1].end
+                end_bat = est.end_battery_pct
+                total += est.battery_used_pct + get_pre_splice_battery_used(db, m.id)
+
+            if not _at_base_ground(end_pt, base):
+                ret_route = _return_route(end_pt, base)
+                ret_est = estimate(ret_route, start_battery_pct=end_bat, start_pos=end_pt, cfg=energy_cfg)
+                ret_done_at = m_end + sim_delta(ret_est.duration_s, energy_cfg)
+                next_start = (
+                    _utc(missions[idx + 1].started_at)
+                    if (idx + 1 < len(missions) and missions[idx + 1].started_at is not None)
+                    else None
+                )
+                if next_start is not None and next_start < ret_done_at:
+                    after_s = max(0.0, sim_elapsed_s(m_end, next_start, energy_cfg))
+                    if after_s > 1e-6:
+                        sample = telemetry_at(
+                            ret_route,
+                            after_s,
+                            drone_id,
+                            base,
+                            start_battery_pct=end_bat,
+                            start_pos=end_pt,
+                            energy_cfg=energy_cfg,
+                        )
+                        total += max(0.0, end_bat - float(sample["battery_pct"]))
+                else:
                     total += ret_est.battery_used_pct
     return round(total, 2)
+
+
+def count_battery_swaps(db: Session, fleet_cfg: FleetConfig, energy_cfg: EnergyConfig) -> int:
+    """Count how many base battery swaps (`landed_battery < swap_below_pct`) were triggered in a run."""
+    from app.models import FlightPlan
+
+    base = (fleet_cfg.base_lat, fleet_cfg.base_lon, fleet_cfg.base_alt_m)
+    swaps = 0
+    for drone_id in fleet_cfg.drone_ids:
+        missions = list(
+            db.scalars(
+                select(Mission)
+                .join(FlightPlan, Mission.flight_plan_id == FlightPlan.id)
+                .where(FlightPlan.drone_id == drone_id, Mission.started_at.is_not(None))
+                .order_by(Mission.started_at.asc(), Mission.id.asc())
+            ).all()
+        )
+        for idx, m in enumerate(missions):
+            assert m.started_at is not None
+            m_start = get_mission_start(db, m, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
+            est = estimate(
+                m.flight_plan.route,
+                start_battery_pct=m_start.battery_pct,
+                start_pos=m_start.pos,
+                cfg=energy_cfg,
+                extra_survey_dwell_s=m_start.extra_survey_dwell_s,
+                max_survey_waypoints_per_stop=m_start.survey_frames,
+            )
+            stored_end = get_mission_end(db, m)
+            if stored_end is not None:
+                m_end = (
+                    _utc(m.finished_at)
+                    if m.finished_at is not None
+                    else _utc(m.started_at) + sim_delta(est.duration_s, energy_cfg)
+                )
+                end_pt = stored_end.pos
+                end_bat = stored_end.battery_pct
+            else:
+                m_end = _utc(m.started_at) + sim_delta(est.duration_s, energy_cfg)
+                end_pt = est.legs[-1].end
+                end_bat = est.end_battery_pct
+
+            if _at_base_ground(end_pt, base):
+                if end_bat < energy_cfg.swap_below_pct:
+                    swaps += 1
+                continue
+            ret_est = estimate(_return_route(end_pt, base), start_battery_pct=end_bat, start_pos=end_pt, cfg=energy_cfg)
+            ret_done_at = m_end + sim_delta(ret_est.duration_s, energy_cfg)
+            next_start = (
+                _utc(missions[idx + 1].started_at)
+                if (idx + 1 < len(missions) and missions[idx + 1].started_at is not None)
+                else None
+            )
+            if next_start is not None and next_start < ret_done_at:
+                continue
+            if ret_est.end_battery_pct < energy_cfg.swap_below_pct:
+                swaps += 1
+    return swaps
 
 
 def run_scenario(
@@ -838,6 +1234,7 @@ def run_scenario(
     t0 = datetime(2026, 11, 16, 10, 0, tzinfo=UTC)
 
     with local() as db:
+        db.info["offline_sim"] = True  # never send frames to a configured Pi from an offline scenario
         set_weather_override(db, 0.0)  # scenarios compare allocators, not weather
         arrival_idx = 0
         cursor_s = 0.0

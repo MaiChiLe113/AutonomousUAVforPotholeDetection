@@ -38,6 +38,8 @@ class MissionStart:
     lon: float
     alt_m: float
     battery_pct: float
+    extra_survey_dwell_s: float = 0.0
+    survey_frames: int | None = None
 
     @property
     def pos(self) -> tuple[float, float, float]:
@@ -114,6 +116,8 @@ def record_mission_start(db: Session, mission: Mission, start: MissionStart, *, 
             "lon": float(start.lon),
             "alt_m": float(start.alt_m),
             "battery_pct": float(start.battery_pct),
+            "extra_survey_dwell_s": float(start.extra_survey_dwell_s),
+            "survey_frames": start.survey_frames,
         }
     )
     _upsert_meta(db, _mission_key(mission.id), payload)
@@ -127,6 +131,8 @@ def record_mission_start(db: Session, mission: Mission, start: MissionStart, *, 
         db.commit()
     else:
         db.flush()
+    db.info.pop("active_est_cache", None)
+    db.info.pop("done_est_cache", None)
     return start
 
 
@@ -141,11 +147,14 @@ def _read_stored_start(db: Session, mission: Mission) -> MissionStart | None:
     if row is None:
         return None
     data = json.loads(row.value)
+    raw_frames = data.get("survey_frames")
     return MissionStart(
         lat=float(data["lat"]),
         lon=float(data["lon"]),
         alt_m=float(data["alt_m"]),
         battery_pct=float(data["battery_pct"]),
+        extra_survey_dwell_s=float(data.get("extra_survey_dwell_s", 0.0) or 0.0),
+        survey_frames=int(raw_frames) if raw_frames is not None else None,
     )
 
 
@@ -183,6 +192,7 @@ def record_mission_end(db: Session, mission: Mission, end: MissionEnd, *, commit
         db.commit()
     else:
         db.flush()
+    db.info.pop("done_est_cache", None)
     return end
 
 
@@ -209,6 +219,8 @@ def set_drone_offline(db: Session, drone_id: str, offline: bool = True, *, commi
         _upsert_meta(db, key, "1")
     elif row is not None:
         db.delete(row)
+    if db.info.get("fast_sim"):
+        db.info.setdefault("offline_cache", {})[drone_id] = bool(offline)
     if commit:
         db.commit()
     else:
@@ -216,6 +228,14 @@ def set_drone_offline(db: Session, drone_id: str, offline: bool = True, *, commi
 
 
 def is_drone_offline(db: Session, drone_id: str) -> bool:
+    if db.info.get("fast_sim"):
+        off_cache = db.info.setdefault("offline_cache", {})
+        if drone_id in off_cache:
+            return off_cache[drone_id]
+        row = db.get(AppMeta, _offline_key(drone_id))
+        val = row is not None and row.value == "1"
+        off_cache[drone_id] = val
+        return val
     row = db.get(AppMeta, _offline_key(drone_id))
     return row is not None and row.value == "1"
 
@@ -283,13 +303,41 @@ def get_drone_state(
     last_mission_id: int | None = None
     missions = _drone_missions(db, drone_id, now)
 
+    use_fast = bool(db.info.get("fast_sim"))
+    done_cache = db.info.setdefault("done_est_cache", {}) if use_fast else None
+    active_cache = db.info.setdefault("active_est_cache", {}) if use_fast else None
+
     for idx, m in enumerate(missions):
         assert m.started_at is not None
         started_at = _utc(m.started_at)
-        stored = _read_stored_start(db, m)
-        m_start = stored if stored is not None else MissionStart(pos[0], pos[1], pos[2], battery)
         route = m.flight_plan.route
-        est = estimate(route, start_battery_pct=m_start.battery_pct, start_pos=m_start.pos, cfg=energy_cfg)
+        cache_key = (m.id, started_at, len(route), energy_cfg, fleet_cfg)
+        cached_done = done_cache.get(cache_key) if (done_cache is not None and m.state == MissionState.done) else None
+        cached_ret_est = None
+        if cached_done is not None:
+            m_start, est, stored_end, cached_ret_est = cached_done
+        else:
+            cached_active = (
+                active_cache.get(cache_key)
+                if (active_cache is not None and m.state != MissionState.done)
+                else None
+            )
+            if cached_active is not None:
+                m_start, est = cached_active
+            else:
+                stored = _read_stored_start(db, m)
+                m_start = stored if stored is not None else MissionStart(pos[0], pos[1], pos[2], battery)
+                est = estimate(
+                    route,
+                    start_battery_pct=m_start.battery_pct,
+                    start_pos=m_start.pos,
+                    cfg=energy_cfg,
+                    extra_survey_dwell_s=m_start.extra_survey_dwell_s,
+                    max_survey_waypoints_per_stop=m_start.survey_frames,
+                )
+                if active_cache is not None and m.state != MissionState.done:
+                    active_cache[cache_key] = (m_start, est)
+            stored_end = get_mission_end(db, m)
         elapsed_s = max(0.0, sim_elapsed_s(started_at, now, energy_cfg))
 
         still_flying = elapsed_s < est.duration_s - energy_cfg.time_epsilon_s
@@ -302,6 +350,8 @@ def get_drone_state(
                 start_battery_pct=m_start.battery_pct,
                 start_pos=m_start.pos,
                 energy_cfg=energy_cfg,
+                extra_survey_dwell_s=m_start.extra_survey_dwell_s,
+                max_survey_waypoints_per_stop=m_start.survey_frames,
             )
             m_end_time = started_at + sim_delta(est.duration_s, energy_cfg)
             landed_at, landed_bat = _landed_from_mission_end(
@@ -324,7 +374,6 @@ def get_drone_state(
                 last_mission_id=m.id,
             )
 
-        stored_end = get_mission_end(db, m)
         if stored_end is not None:
             m_end_time = (
                 _utc(m.finished_at)
@@ -359,9 +408,16 @@ def get_drone_state(
 
         if _at_base_ground(end_pt, base):
             landed_at, landed_bat = m_end_time, end_bat
+            if done_cache is not None and m.state == MissionState.done and cached_done is None:
+                done_cache[cache_key] = (m_start, est, stored_end, None)
         else:
             ret_route = _return_route(end_pt, base)
-            ret_est = estimate(ret_route, start_battery_pct=end_bat, start_pos=end_pt, cfg=energy_cfg)
+            if cached_ret_est is not None:
+                ret_est = cached_ret_est
+            else:
+                ret_est = estimate(ret_route, start_battery_pct=end_bat, start_pos=end_pt, cfg=energy_cfg)
+            if done_cache is not None and m.state == MissionState.done and cached_done is None:
+                done_cache[cache_key] = (m_start, est, stored_end, ret_est)
             ret_done_at = m_end_time + sim_delta(ret_est.duration_s, energy_cfg)
 
             if next_start is not None and next_start < ret_done_at:

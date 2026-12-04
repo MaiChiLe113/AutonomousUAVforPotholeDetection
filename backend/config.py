@@ -293,6 +293,9 @@ class EdgeWorkerConfig:
     orbit_sites_dir: str = _env("HIL_ORBIT_SITES_DIR", "")
     # Launch forecast of survey dwell and early-exit frames (sets the live mission's duration and battery).
     health_timeout_s: float = 2.0  # GET /health for the Pi's temperature; slow or down = forecast from idle
+    # One request runs a finished mission's orbit; a claim older than this (a crashed request) can be taken over.
+    # Above the worst orbit: max_survey_frames x timeout_s = 8 x 15 s = 120 s.
+    orbit_claim_timeout_s: float = 300.0
     # Fitted on the Pi / calibrated on the aerial test set; a missing file falls back to placeholder values.
     thermal_params_path: Path = ROOT / "runs" / "paper" / "thermal_params.json"
     vision_calibration_path: Path = ROOT / "runs" / "paper" / "vision_calibration.json"

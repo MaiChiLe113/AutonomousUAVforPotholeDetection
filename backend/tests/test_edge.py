@@ -10,16 +10,28 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from app.db import Base
-from app.models import Detection, FlightPlan, Mission, MissionState, PlanStatus, Report, ReportStatus
+from app.models import (
+    FLYING_STATES,
+    AppMeta,
+    Detection,
+    FlightPlan,
+    Mission,
+    MissionState,
+    PlanStatus,
+    Report,
+    ReportStatus,
+)
 from app.routers.common import complete_mission
 from app.services.allocators import run_scenario
 from app.services.dispatcher import (
     TaskStatus,
+    advance_mission,
     dispatch_tick,
     enqueue_report,
     get_edge_forecast,
     get_edge_orbit,
     get_task,
+    mission_flight_estimate,
 )
 from app.services.fleet import get_mission_start
 from config import EDGE_WORKER, EXPORT, FLEET, THERMAL_EDGE
@@ -457,3 +469,127 @@ def test_live_launch_forecast_from_idle_pi_when_health_unavailable(monkeypatch, 
     fc = res["forecast"]
     assert fc is not None and fc["telemetry"] == "unavailable" and fc["pi_temp_c"] is None
     assert res["m_start"].extra_survey_dwell_s == fc["extra_survey_dwell_s"] > 0.0
+
+
+def _due_hil_mission(monkeypatch, tmp_path: Path, worker_client: TestClient, on_infer=None):
+    """A sessionmaker and a launched mission against a fake Pi, plus a time after its launch-fixed flight ends."""
+    import threading
+
+    lock = threading.Lock()
+
+    class _Resp:
+        def __init__(self, data: dict) -> None:
+            self._data = data
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict:
+            return self._data
+
+    def post(_url, json=None, timeout=None):
+        if on_infer is not None:
+            on_infer()
+        with lock:  # the in-process worker app is called one request at a time; the GCS side stays concurrent
+            return _Resp(worker_client.post("/infer", json=json).json())
+
+    monkeypatch.setenv("PI_WORKER_URL", "http://pi-test.local:7232")
+    monkeypatch.setattr("app.services.dispatcher._read_pi_health", lambda _url: _PI_HEALTH)
+    monkeypatch.setattr("edge.worker.httpx.post", post)
+    engine = create_engine(f"sqlite:///{tmp_path / 'claim.db'}", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    local = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with local() as db:
+        t0 = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+        report = Report(
+            lat=10.7800,
+            lon=106.7030,
+            photo_path="seed/pothole-1.jpg",
+            status=ReportStatus.under_review,
+            created_at=t0,
+            updated_at=t0,
+        )
+        db.add(report)
+        db.commit()
+        task = enqueue_report(db, report, now=t0)
+        mission = db.get(Mission, task.mission_id)
+        assert mission is not None and mission.state in (MissionState.takeoff, MissionState.surveying)
+        t_done = t0 + timedelta(seconds=mission_flight_estimate(db, mission).duration_s + 1.0)
+        return local, mission.id, task.task_id, t_done
+
+
+def test_concurrent_reads_run_one_pi_orbit_per_mission(monkeypatch, tmp_path: Path):
+    """Polls that land together on a finished mission send its survey orbit to the Pi once, not once each."""
+    import threading
+    import time
+
+    frames_seen: list[str] = []
+
+    def fake_pi_infer(frame: Path):
+        frames_seen.append(frame.name)
+        return [{"cls": "D40", "confidence": 0.9, "box_xyxy": [1.0, 1.0, 9.0, 9.0]}]
+
+    worker_app = create_worker_app(infer_fn=fake_pi_infer, deployment="pi-ncnn", model_version="yolov8n-stock-0.1")
+    with TestClient(worker_app) as worker_client:
+        local, mission_id, task_id, t_done = _due_hil_mission(
+            monkeypatch, tmp_path, worker_client, on_infer=lambda: time.sleep(0.3)  # a slow Pi keeps the race open
+        )
+        n_polls = 4
+        barrier = threading.Barrier(n_polls)
+        errors: list[BaseException] = []
+
+        def poll() -> None:
+            try:
+                with local() as db:
+                    mission = db.get(Mission, mission_id)
+                    barrier.wait()
+                    advance_mission(db, mission, t_done)
+            except BaseException as exc:  # surfaced below; a thread's exception is otherwise lost
+                errors.append(exc)
+
+        threads = [threading.Thread(target=poll) for _ in range(n_polls)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=60)
+        assert not errors, errors
+
+        # One orbit: it exits early after early_exit_min_hits strong hits, so a duplicate orbit would double this.
+        assert len(frames_seen) == THERMAL_EDGE.early_exit_min_hits
+        with local() as db:
+            mission = db.get(Mission, mission_id)
+            assert mission.state == MissionState.done
+            assert get_task(db, task_id).status == TaskStatus.completed  # type: ignore[union-attr]
+            stored = db.scalars(select(Detection).where(Detection.mission_id == mission_id)).all()
+            assert len(stored) == THERMAL_EDGE.early_exit_min_hits
+
+
+def test_held_orbit_claim_blocks_other_reads_and_stale_claim_is_taken_over(monkeypatch, tmp_path: Path):
+    frames_seen: list[str] = []
+
+    def fake_pi_infer(frame: Path):
+        frames_seen.append(frame.name)
+        return []
+
+    worker_app = create_worker_app(infer_fn=fake_pi_infer, deployment="pi-ncnn", model_version="yolov8n-stock-0.1")
+    with TestClient(worker_app) as worker_client:
+        local, mission_id, task_id, t_done = _due_hil_mission(monkeypatch, tmp_path, worker_client)
+        key = f"dispatcher:edge_claim:{mission_id}"
+        with local() as db:
+            # Another request is mid-orbit: reads and the tick leave the mission flying and do not call the Pi.
+            db.add(AppMeta(key=key, value=datetime.now(UTC).isoformat()))
+            db.commit()
+            mission = db.get(Mission, mission_id)
+            advance_mission(db, mission, t_done)
+            dispatch_tick(db, now=t_done)  # must stop, not spin on the held mission
+            assert mission.state in FLYING_STATES and frames_seen == []
+            assert get_task(db, task_id).status == TaskStatus.dispatched  # type: ignore[union-attr]
+
+            # That request crashed: once its claim is older than the timeout, the next read runs the orbit.
+            old = datetime.now(UTC) - timedelta(seconds=EDGE_WORKER.orbit_claim_timeout_s + 1.0)
+            db.get(AppMeta, key).value = old.isoformat()  # type: ignore[union-attr]
+            db.commit()
+            advance_mission(db, mission, t_done)
+            assert mission.state == MissionState.done
+            assert len(frames_seen) == THERMAL_EDGE.max_survey_frames  # clean site: no early exit
+            assert get_task(db, task_id).status == TaskStatus.completed  # type: ignore[union-attr]

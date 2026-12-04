@@ -13,7 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -61,6 +62,7 @@ _SPLICE_BAT_PREFIX = "dispatcher:splice_bat:"
 _SURVEY_EXEC_PREFIX = "dispatcher:survey_exec:"
 _EDGE_ORBIT_PREFIX = "dispatcher:edge_orbit:"
 _EDGE_FORECAST_PREFIX = "dispatcher:edge_forecast:"
+_EDGE_CLAIM_PREFIX = "dispatcher:edge_claim:"
 
 log = logging.getLogger(__name__)
 
@@ -1098,10 +1100,56 @@ def _run_survey_orbit(
     return orbit.detections if orbit.confirmed else []
 
 
+def _claim_pi_completion(db: Session, mission: Mission) -> bool:
+    """Take the one right to run this mission's Pi orbit; False when another request already holds it.
+
+    The dashboard polls several read endpoints that each finish a due mission, and the orbit takes seconds,
+    so without this every poll in that window would send the orbit to the Pi again. The claim is an AppMeta
+    row with a unique key, committed before the Pi is called: the INSERT succeeds for exactly one caller. A
+    claim older than `EDGE_WORKER.orbit_claim_timeout_s` (wall clock) is treated as crashed and taken over.
+    """
+    key = f"{_EDGE_CLAIM_PREFIX}{mission.id}"
+    stamp = datetime.now(UTC)
+    db.commit()  # the rollback below must not discard the caller's pending work
+    row = db.get(AppMeta, key, populate_existing=True)
+    claimed = False
+    if row is None:
+        db.add(AppMeta(key=key, value=stamp.isoformat()))
+        try:
+            db.commit()
+            claimed = True
+        except IntegrityError:  # another request inserted it first
+            db.rollback()
+            row = db.get(AppMeta, key, populate_existing=True)
+            if row is None:  # gone again (database reset): let the next poll retry
+                return False
+    if not claimed:
+        assert row is not None
+        age_s = (stamp - datetime.fromisoformat(row.value)).total_seconds()
+        if age_s < EDGE_WORKER.orbit_claim_timeout_s:
+            return False
+        taken = db.execute(
+            update(AppMeta)
+            .where(AppMeta.key == key, AppMeta.value == row.value)
+            .values(value=stamp.isoformat())
+            .execution_options(synchronize_session=False)
+        )
+        db.commit()
+        if taken.rowcount != 1:
+            return False
+        log.warning("Pi orbit claim for mission %s was %.0f s old; taking it over", mission.id, age_s)
+    db.refresh(mission)  # another request may have completed it before our claim
+    return mission.state in FLYING_STATES
+
+
 def complete_mission_hil_or_sync(
     db: Session, mission: Mission, finished_at: datetime, *, use_hil: bool = True
 ) -> Mission:
-    """Complete a finished mission via the shared ground-station Pi gateway (`PI_WORKER_URL`) or mock edge."""
+    """Complete a finished mission via the shared ground-station Pi gateway (`PI_WORKER_URL`) or mock edge.
+
+    With the Pi, only the request that wins `_claim_pi_completion` runs the orbit; the others return the
+    mission unchanged (still flying) and see it done once the orbit ends.
+    """
     if mission.state not in FLYING_STATES:
         return mission
     report = mission.report
@@ -1118,6 +1166,8 @@ def complete_mission_hil_or_sync(
 
     worker_url = _live_gateway_url(db, mission.flight_plan.drone_id)
     if use_hil and worker_url:
+        if not _claim_pi_completion(db, mission):
+            return mission
         hil = EdgeWorkerClient(cfg=replace(EDGE_WORKER, worker_url=worker_url), shared_gateway=True)
         try:
             frames, source = (
@@ -1247,6 +1297,10 @@ def dispatch_tick(
             else:
                 # Episodes with a modeled gateway must stay independent of a configured Pi worker.
                 complete_mission_hil_or_sync(db, earliest_m, earliest_m_end, use_hil=gateway is None)
+                if earliest_m.state in FLYING_STATES:
+                    # Another request holds this mission's Pi orbit. Stop here so later events keep their order;
+                    # the next tick continues once that request has completed the mission.
+                    break
                 _complete_mission_tasks(db, earliest_m)
             dispatched.extend(
                 _allocate_at(

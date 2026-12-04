@@ -115,6 +115,9 @@ frames through its controller to the ground station.
 - The orbit runs synchronously inside `dispatch_tick`, so a request that
   completes a mission waits for the Pi (up to about 8 frames). Live orbits therefore reach the Pi one at a
   time, so the queue trigger rarely fires in the live app; concurrency is exercised by `live_hil_experiment.py`.
+  Only one request runs a finished mission's orbit: it first commits a claim row (`dispatcher:edge_claim:<id>`);
+  other polls leave the mission flying until it is done. A claim older than `EDGE_WORKER.orbit_claim_timeout_s`
+  (300 s) is treated as a crashed request and taken over.
   Offline runs (`run_scenario`, `paper_eval`) never call the Pi, even with `PI_WORKER_URL` set.
 - The measured per-frame time sets how long a drone waits at each survey point, so Pi speed feeds
   directly into the time and battery estimate. That link is the point of having the hardware.

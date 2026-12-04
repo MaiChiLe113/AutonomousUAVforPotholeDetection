@@ -34,7 +34,7 @@ export default function ResearchReplay() {
             {replay && <p className="mt-1 text-sm text-slate-600">{replay.district} · Simulated UAV fleet</p>}
           </div>
           <ButtonLink href={MONITOR_ROUTES.dashboard()} variant="secondary" icon={<Icon name="back" size={16} />}>
-            Live dashboard
+            Fleet dashboard
           </ButtonLink>
         </header>
         {loading && <LoadingState className="py-16" text="Loading replay…" />}

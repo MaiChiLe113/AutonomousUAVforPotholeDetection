@@ -20,6 +20,8 @@ from app.services.dispatcher import (
 from app.services.fleet import MissionStart, get_mission_start, record_mission_start, set_drone_offline
 from sim.energy import estimate
 
+MONITOR_HEADERS = {"X-Role": "monitor"}  # control endpoints need the monitor role
+
 
 @pytest.fixture
 def live_pi(monkeypatch):
@@ -51,7 +53,7 @@ def _report(db: Session, lat: float, lon: float, t: datetime) -> Report:
 
 
 def test_manual_launch_gets_forecast_and_flies_the_forecast_duration(live_pi):
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), headers=MONITOR_HEADERS) as client:
         assert client.post("/dev/reset").status_code == 200
         plan = client.post("/reports/1/flight-plan").json()
         mission_id = client.post(f"/flight-plans/{plan['id']}/approve").json()["mission_id"]
@@ -98,9 +100,9 @@ def test_manual_launch_gets_forecast_and_flies_the_forecast_duration(live_pi):
 
 
 def test_common_sync_completes_queued_task(monkeypatch, db: Session):
-    """A mission finished by a read through common (not dispatch_tick) still closes its queue task."""
+    """A mission finished by a read through common (not dispatch_tick) has its queue task closed by the next tick."""
     from app.routers.common import sync_active_missions
-    from app.services.dispatcher import TaskStatus, get_task
+    from app.services.dispatcher import TaskStatus, dispatch_tick, get_task
 
     monkeypatch.delenv("PI_WORKER_URL", raising=False)  # mock edge: no Pi configured
     t0 = datetime(2026, 11, 16, 10, 0, tzinfo=UTC)
@@ -109,6 +111,7 @@ def test_common_sync_completes_queued_task(monkeypatch, db: Session):
     sync_active_missions(db)
     mission = db.get(Mission, task.mission_id)
     assert mission.state == MissionState.done
+    dispatch_tick(db, now=t0 + timedelta(hours=1))
     assert get_task(db, task.task_id).status == TaskStatus.completed
 
 

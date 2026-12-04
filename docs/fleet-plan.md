@@ -118,6 +118,11 @@ frames through its controller to the ground station.
   Only one request runs a finished mission's orbit: it first commits a claim row (`dispatcher:edge_claim:<id>`);
   other polls leave the mission flying until it is done. A claim older than `EDGE_WORKER.orbit_claim_timeout_s`
   (300 s) is treated as a crashed request and taken over.
+- Merged with `main`'s simulated clock (`SIM_TIME_SCALE`, default 15): forecast dwell and survey windows are
+  simulated seconds (windows are stored as wall-clock epochs and converted), while the measured Pi time is
+  wall-clock. Compare forecast and measured Pi time only at `SIM_TIME_SCALE=1`. Offline runs (`run_scenario`,
+  `paper_eval`) force scale 1 and calm weather, so their results do not depend on the demo clock or weather.
+  A read that finishes a mission no longer closes its queue task; the next tick does (`main`'s design).
   Offline runs (`run_scenario`, `paper_eval`) never call the Pi, even with `PI_WORKER_URL` set.
 - The measured per-frame time sets how long a drone waits at each survey point, so Pi speed feeds
   directly into the time and battery estimate. That link is the point of having the hardware.

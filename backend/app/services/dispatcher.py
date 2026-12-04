@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import enum
+import functools
 import json
 import logging
 import os
+import threading
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -47,9 +49,11 @@ from app.services.fleet import (
     record_mission_start,
 )
 from app.services.flight_planner import FlightPlanner, OutOfServiceAreaError
+from app.services.safety import SafetyGate, log_decision, mid_flight_check, report_priority
+from app.services.simclock import sim_delta, sim_elapsed_s
 from config import EDGE_WORKER, ENERGY, FLEET, MOCK, PATHS, THERMAL_EDGE, EnergyConfig, FleetConfig
 from edge.worker import AdaptiveEdgePolicy, EdgeWorkerClient
-from sim.energy import RouteEstimate, estimate, haversine_m
+from sim.energy import RouteEstimate, estimate, haversine_m, sim_seconds, wall_seconds
 from sim.mock_flight import edge_results, telemetry_at
 
 if TYPE_CHECKING:
@@ -66,9 +70,24 @@ _EDGE_CLAIM_PREFIX = "dispatcher:edge_claim:"
 
 log = logging.getLogger(__name__)
 
+# One tick at a time: the background loop and API requests must not allocate the same task twice.
+_TICK_LOCK = threading.RLock()  # re-entrant: recall_mission() ticks again from inside a tick
+
+
+def _locked(fn):
+    """Run `fn` holding the tick lock, so state-changing overrides never interleave with a tick."""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _TICK_LOCK:
+            return fn(*args, **kwargs)
+
+    return wrapper
+
 
 class TaskStatus(enum.StrEnum):
     queued = "queued"
+    held = "held"  # waiting on the ground: the safety gate said no (weather, battery); retried every tick
     dispatched = "dispatched"
     completed = "completed"
     cancelled = "cancelled"
@@ -90,10 +109,21 @@ class InspectionTask:
     retries: int = 0
     decided_by: str = "system"
     failure_reason: str | None = None
+    priority: int = 0
+    hold_reason: str | None = None
+    hold_code: str | None = None
+
+
+_PENDING = (TaskStatus.queued, TaskStatus.held)
 
 
 def _utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+
+
+def _clear_hold(task: InspectionTask) -> None:
+    task.hold_reason = None
+    task.hold_code = None
 
 
 def _task_key(task_id: int) -> str:
@@ -128,6 +158,9 @@ def _serialize_task(task: InspectionTask) -> str:
             "retries": int(task.retries),
             "decided_by": task.decided_by,
             "failure_reason": task.failure_reason,
+            "priority": int(task.priority),
+            "hold_reason": task.hold_reason,
+            "hold_code": task.hold_code,
         }
     )
 
@@ -150,6 +183,9 @@ def _deserialize_task(raw: str) -> InspectionTask:
         retries=int(data.get("retries", 0)),
         decided_by=str(data.get("decided_by", "system")),
         failure_reason=data.get("failure_reason"),
+        priority=int(data.get("priority", 0)),
+        hold_reason=data.get("hold_reason"),
+        hold_code=data.get("hold_code"),
     )
 
 
@@ -183,6 +219,11 @@ def list_tasks(db: Session, status: TaskStatus | None = None) -> list[Inspection
         tasks = [t for t in tasks if t.status == status]
     tasks.sort(key=lambda t: (t.created_at, t.task_id))
     return tasks
+
+
+def list_pending_tasks(db: Session) -> list[InspectionTask]:
+    """Tasks waiting for a drone: queued, or held on the ground by the safety gate."""
+    return [t for t in list_tasks(db) if t.status in _PENDING]
 
 
 def get_task_for_report(db: Session, report_id: int) -> InspectionTask | None:
@@ -268,7 +309,7 @@ def _apply_gateway_survey(
         start_battery_pct=start_battery_pct,
         energy_cfg=energy_cfg,
     )
-    base_t_s = max(0.0, (t_event - sim_origin).total_seconds())
+    base_t_s = max(0.0, sim_elapsed_s(sim_origin, t_event, energy_cfg))
     total_dwell_s = 0.0
     frames_counts: list[int] = []
     remaining_tasks = list(tasks_for_bid)
@@ -392,7 +433,8 @@ def advance_mission(db: Session, mission: Mission, now: datetime) -> Mission:
 
     The duration includes the launch forecast (survey dwell and frames). When the flight is over the mission
     completes through the shared Pi gateway (or the mock edge without one), exactly as `dispatch_tick` does.
-    Used by every read path (`app.routers.common.sync_mission`, `missions.py`).
+    Used by every read path (`app.routers.common.sync_mission`, `missions.py`). The mission's queue tasks are
+    closed by the next tick (`_complete_tasks_of_finished_missions`).
     """
     if mission.state not in FLYING_STATES or mission.started_at is None:
         return mission
@@ -400,12 +442,9 @@ def advance_mission(db: Session, mission: Mission, now: datetime) -> Mission:
     flight = _live_flight_kwargs(m_start, None)
     route = mission.flight_plan.route
     duration = estimate(route, start_battery_pct=m_start.battery_pct, start_pos=m_start.pos, **flight).duration_s
-    elapsed = mission_elapsed_s(mission, now)
-    if elapsed >= duration:
-        complete_mission_hil_or_sync(db, mission, mission.started_at + timedelta(seconds=duration))
-        if mission.state == MissionState.done:
-            _complete_mission_tasks(db, mission)
-            db.commit()
+    elapsed = mission_elapsed_s(mission, now)  # simulated seconds (SIM_TIME_SCALE)
+    if elapsed >= duration - ENERGY.time_epsilon_s:
+        complete_mission_hil_or_sync(db, mission, mission.started_at + sim_delta(duration, ENERGY))
         return mission
     sample = telemetry_at(
         route,
@@ -466,7 +505,7 @@ def _fail_mission_edge(
         **_live_flight_kwargs(m_start, gateway),
     )
     elapsed_s = (
-        max(0.0, (t_event - _utc(mission.started_at)).total_seconds())
+        max(0.0, sim_elapsed_s(_utc(mission.started_at), t_event, energy_cfg))
         if mission.started_at is not None
         else est.duration_s
     )
@@ -488,8 +527,17 @@ def _fail_mission_edge(
     )
     mission.state = MissionState.failed
     mission.finished_at = t_event
+    log_decision(
+        db,
+        "abort",
+        "edge_failure",
+        f"{mission.flight_plan.drone_id} aborted: {reason}",
+        at=t_event,
+        drone_id=mission.flight_plan.drone_id,
+        report_id=mission.report_id,
+    )
 
-    after_s = max(0.0, (_utc(t_event) - _utc(sim_origin)).total_seconds()) if sim_origin is not None else 0.0
+    after_s = max(0.0, sim_elapsed_s(_utc(sim_origin), _utc(t_event), energy_cfg)) if sim_origin is not None else 0.0
     for task in get_tasks_for_mission(db, mission.id):
         if gateway is not None:
             gateway.cancel_task_reservations(f"task-{task.task_id}", after_s=after_s)
@@ -501,6 +549,7 @@ def _fail_mission_edge(
             task.plan_id = None
             task.mission_id = None
             task.failure_reason = reason
+            _clear_hold(task)
             _sync_task_report_statuses(db, task, ReportStatus.under_review)
         else:
             task.status = TaskStatus.flagged
@@ -512,6 +561,7 @@ def _fail_mission_edge(
     db.flush()
 
 
+@_locked
 def fail_mission_edge(
     db: Session,
     mission_id: int,
@@ -558,6 +608,7 @@ def _requeue_mission_task(
                     created_at=_utc(report.created_at),
                     queued_at=t_event,
                     report_ids=[report.id],
+                    priority=report_priority(report),
                 )
             ]
     for task in tasks:
@@ -568,6 +619,7 @@ def _requeue_mission_task(
         task.mission_id = None
         task.decided_by = decided_by
         task.failure_reason = reason
+        _clear_hold(task)
         save_task(db, task)
         _sync_task_report_statuses(db, task, ReportStatus.under_review)
     return tasks
@@ -595,7 +647,7 @@ def _handle_offline_flying_missions(
         if not is_drone_offline(db, drone_id):
             continue
         m_start = get_mission_start(db, m, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
-        elapsed_s = max(0.0, (now - _utc(m.started_at)).total_seconds()) if m.started_at else 0.0
+        elapsed_s = max(0.0, sim_elapsed_s(_utc(m.started_at), now, energy_cfg)) if m.started_at else 0.0
         sample = telemetry_at(
             m.flight_plan.route,
             elapsed_s,
@@ -613,9 +665,20 @@ def _handle_offline_flying_missions(
         )
         m.state = MissionState.failed
         m.finished_at = now
+        log_decision(
+            db,
+            "abort",
+            "offline",
+            f"{drone_id} went offline mid-flight",
+            at=now,
+            drone_id=drone_id,
+            report_id=m.report_id,
+        )
         requeued = _requeue_mission_task(db, m, now, decided_by="system", reason=f"Drone {drone_id} went offline")
         if gateway is not None:
-            after_s = max(0.0, (_utc(now) - _utc(sim_origin)).total_seconds()) if sim_origin is not None else 0.0
+            after_s = (
+                max(0.0, sim_elapsed_s(_utc(sim_origin), _utc(now), energy_cfg)) if sim_origin is not None else 0.0
+            )
             for t in requeued:
                 gateway.cancel_task_reservations(f"task-{t.task_id}", after_s=after_s)
         db.flush()
@@ -635,8 +698,67 @@ def _mark_tasks_dispatched(
         t.plan_id = plan_id
         t.mission_id = mission_id
         t.decided_by = "system"
+        _clear_hold(t)
         save_task(db, t)
         _sync_task_report_statuses(db, t, ReportStatus.uav_dispatched)
+
+
+def _log_launch(
+    db: Session,
+    at: datetime,
+    drone_id: str,
+    tasks: list[InspectionTask],
+    battery_pct: float,
+    gate: SafetyGate,
+    *,
+    inserted: bool = False,
+) -> None:
+    report_ids = [rid for t in tasks for rid in t.report_ids]
+    wx = gate.weather
+    verb = "Added report" if inserted else "Launched for report"
+    log_decision(
+        db,
+        "launch",
+        "go",
+        f"{drone_id} {verb} {', '.join(str(r) for r in report_ids)}: battery {battery_pct:.0f}%, "
+        f"wind {wx.wind_mps:.1f} m/s, {'rain' if wx.rain else 'no rain'}",
+        at=at,
+        drone_id=drone_id,
+        report_id=report_ids[0] if report_ids else None,
+    )
+
+
+def _update_holds(
+    db: Session,
+    eligible: list[InspectionTask],
+    launched_task_ids: set[int],
+    gate: SafetyGate,
+    at: datetime,
+) -> None:
+    """Hold the tasks the gate blocked; release held tasks the gate cleared but that no drone took yet."""
+    for task in eligible:
+        if task.task_id in launched_task_ids:
+            continue
+        blocked = gate.blocked(task.task_id)
+        if blocked is not None:
+            first_time = task.status != TaskStatus.held or task.hold_code != blocked.code
+            task.status = TaskStatus.held
+            task.hold_reason = blocked.reason
+            task.hold_code = blocked.code
+            save_task(db, task)
+            if first_time:
+                log_decision(
+                    db,
+                    "hold",
+                    blocked.code,
+                    blocked.reason,
+                    at=at,
+                    report_id=task.report_ids[0] if task.report_ids else None,
+                )
+        elif task.status == TaskStatus.held:  # the gate no longer blocks it: it only waits for a drone now
+            task.status = TaskStatus.queued
+            _clear_hold(task)
+            save_task(db, task)
 
 
 def _allocate_at(
@@ -650,13 +772,18 @@ def _allocate_at(
     gateway: GatewayQueueSimulator | None = None,
     sim_origin: datetime | None = None,
 ) -> list[Mission]:
-    """Assign eligible queued tasks using the configured allocator (`baseline`, `auction`, `insertion`, `cta`)."""
-    eligible = [t for t in list_tasks(db, TaskStatus.queued) if _utc(t.queued_at) <= t_event]
+    """Assign eligible queued or held tasks with the configured allocator (`baseline`, `auction`, `insertion`,
+    `cta`), behind the safety gate.
+
+    A task the gate blocks (weather, battery) becomes `held` with a reason; it is retried on every tick and
+    launches by itself once the gate says go. Every launch and every new hold goes to the decision log."""
+    eligible = [t for t in list_pending_tasks(db) if _utc(t.queued_at) <= t_event]
     if not eligible:
         return []
 
     alloc = allocator_obj if allocator_obj is not None else get_allocator(allocator or fleet_cfg.allocator)
     fleet = get_fleet_state(db, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
+    gate = SafetyGate(db, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
     if gateway is not None and hasattr(alloc, "allocate_with_gateway"):
         winning_bids = alloc.allocate_with_gateway(  # type: ignore[attr-defined]
             db,
@@ -667,15 +794,17 @@ def _allocate_at(
             sim_origin=sim_origin or t_event,
             fleet_cfg=fleet_cfg,
             energy_cfg=energy_cfg,
+            gate=gate,
         )
     else:
-        winning_bids = alloc.allocate(db, eligible, fleet, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
-    if not winning_bids:
-        return []
+        winning_bids = alloc.allocate(
+            db, eligible, fleet, t_event, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg, gate=gate
+        )
 
     planner = FlightPlanner(energy=energy_cfg, fleet=fleet_cfg)
     by_id = {t.task_id: t for t in eligible}
     dispatched: list[Mission] = []
+    launched_task_ids: set[int] = set()
 
     for bid in winning_bids:
         if bid.free_in_s > 0.0:
@@ -764,6 +893,8 @@ def _allocate_at(
                 plan_id=mission.flight_plan_id,
                 mission_id=mission.id,
             )
+            _log_launch(db, t_event, bid.drone_id, tasks_for_bid, bid.start_battery_pct, gate, inserted=True)
+            launched_task_ids.update(t.task_id for t in tasks_for_bid)
             db.flush()
             if mission not in dispatched:
                 dispatched.append(mission)
@@ -846,9 +977,12 @@ def _allocate_at(
             plan_id=plan.id,
             mission_id=mission.id,
         )
+        _log_launch(db, t_event, bid.drone_id, tasks_for_bid, bid.start_battery_pct, gate)
+        launched_task_ids.update(t.task_id for t in tasks_for_bid)
         db.flush()
         dispatched.append(mission)
 
+    _update_holds(db, eligible, launched_task_ids, gate, t_event)
     return dispatched
 
 
@@ -895,7 +1029,10 @@ def get_edge_forecast(db: Session, mission_id: int) -> dict[str, Any] | None:
 def _live_forecast_windows(
     db: Session, t_event: datetime, exclude_mission_id: int | None = None
 ) -> list[tuple[float, float, str]]:
-    """Forecast survey windows of other flying missions still ahead of `t_event`, in seconds from `t_event`."""
+    """Forecast survey windows of other flying missions still ahead of `t_event`, in simulated seconds from it.
+
+    Windows are stored as wall-clock epochs (like every stored time); offsets are converted with the sim clock.
+    """
     flying_ids = db.scalars(select(Mission.id).where(Mission.state.in_(FLYING_STATES))).all()
     t0 = _utc(t_event).timestamp()
     out: list[tuple[float, float, str]] = []
@@ -903,7 +1040,7 @@ def _live_forecast_windows(
         record = get_edge_forecast(db, mission_id) if mission_id != exclude_mission_id else None
         for start_epoch, end_epoch, task_key in (record or {}).get("windows", []):
             if end_epoch > t0:
-                out.append((start_epoch - t0, end_epoch - t0, str(task_key)))
+                out.append((sim_seconds(start_epoch - t0), sim_seconds(end_epoch - t0), str(task_key)))
     return out
 
 
@@ -962,7 +1099,8 @@ def _forecast_live_survey(
             key = f"task-{task.task_id}"
             sim.register_projected_window(arrival_s, arrival_s + fc.total_dwell_s, task_key=key)
             total_dwell_s += fc.total_dwell_s
-            windows.append([t0_epoch + arrival_s, t0_epoch + arrival_s + fc.total_dwell_s, key])
+            start_wall = t0_epoch + wall_seconds(arrival_s, energy_cfg)
+            windows.append([start_wall, start_wall + wall_seconds(fc.total_dwell_s, energy_cfg), key])
             stops.append(
                 {
                     "task_id": task.task_id,
@@ -1193,6 +1331,23 @@ def complete_mission_hil_or_sync(
     return mission
 
 
+def _complete_tasks_of_finished_missions(db: Session) -> None:
+    """Close dispatched tasks whose mission is already done.
+
+    The tick loop below closes a task when it finishes the mission itself, but reads (GET /fleet, /reports,
+    /missions via sync_mission) and POST /missions/{id}/results can finish a mission first; the loop then
+    never sees it as flying and the task would stay "dispatched" forever."""
+    for task in list_tasks(db, TaskStatus.dispatched):
+        if task.mission_id is None:
+            continue
+        mission = db.get(Mission, task.mission_id)
+        if mission is None or mission.state != MissionState.done:
+            continue
+        task.status = TaskStatus.completed
+        save_task(db, task)
+        _sync_task_report_statuses(db, task, mission.report.status)
+
+
 def dispatch_tick(
     db: Session,
     now: datetime | None = None,
@@ -1203,15 +1358,48 @@ def dispatch_tick(
     sim_origin: datetime | None = None,
     fleet_cfg: FleetConfig = FLEET,
     energy_cfg: EnergyConfig = ENERGY,
+    weather_check: bool = True,
 ) -> list[Mission]:
-    """Advance active missions, handle offline/edge failures, chain returning drones, and dispatch queued tasks."""
+    """Advance active missions, handle offline/edge failures, recall in bad weather, chain returning drones,
+    and dispatch queued or held tasks (behind the safety gate).
+
+    `weather_check=False` skips the mid-flight recall check (used by the tick nested inside a recall)."""
+    with _TICK_LOCK:
+        return _dispatch_tick(
+            db,
+            now,
+            allocator=allocator,
+            allocator_obj=allocator_obj,
+            gateway=gateway,
+            sim_origin=sim_origin,
+            fleet_cfg=fleet_cfg,
+            energy_cfg=energy_cfg,
+            weather_check=weather_check,
+        )
+
+
+def _dispatch_tick(
+    db: Session,
+    now: datetime | None,
+    *,
+    allocator: str | None,
+    allocator_obj: Allocator | None,
+    gateway: GatewayQueueSimulator | None,
+    sim_origin: datetime | None,
+    fleet_cfg: FleetConfig,
+    energy_cfg: EnergyConfig,
+    weather_check: bool,
+) -> list[Mission]:
     t_now = _utc(now or now_utc())
     dispatched: list[Mission] = []
 
     if gateway is not None and sim_origin is not None:
-        gateway.prune_windows_before(max(0.0, (t_now - _utc(sim_origin)).total_seconds()))
+        gateway.prune_windows_before(max(0.0, sim_elapsed_s(_utc(sim_origin), t_now, energy_cfg)))
 
+    _complete_tasks_of_finished_missions(db)
     _handle_offline_flying_missions(db, t_now, fleet_cfg, energy_cfg, gateway=gateway, sim_origin=sim_origin)
+    if weather_check:
+        mid_flight_check(db, t_now, fleet_cfg=fleet_cfg, energy_cfg=energy_cfg)
 
     while True:
         active = list(
@@ -1244,13 +1432,13 @@ def dispatch_tick(
                 )
                 if active_cache is not None and c_key is not None:
                     active_cache[c_key] = (m_start, est)
-            m_end = started_utc + timedelta(seconds=est.duration_s)
+            m_end = started_utc + sim_delta(est.duration_s, energy_cfg)
             if m_end <= t_now:
                 ready_missions.append((m_end, m))
         ready_missions.sort(key=lambda pair: (pair[0], pair[1].id))
         earliest_m_end, earliest_m = ready_missions[0] if ready_missions else (None, None)
 
-        queued = [t for t in list_tasks(db, TaskStatus.queued) if _utc(t.queued_at) <= t_now]
+        queued = [t for t in list_pending_tasks(db) if _utc(t.queued_at) <= t_now]
         avail_times: list[datetime] = []
         if queued:
             probe_t = min(_utc(t.queued_at) for t in queued)
@@ -1334,6 +1522,7 @@ def dispatch_tick(
     return dispatched
 
 
+@_locked
 def enqueue_report(
     db: Session,
     report_or_id: Report | int,
@@ -1353,7 +1542,7 @@ def enqueue_report(
         raise conflict(f"Report {report.id} is {report.status.value} and cannot be queued")
 
     dist_from_base = haversine_m((fleet_cfg.base_lat, fleet_cfg.base_lon), (report.lat, report.lon))
-    if dist_from_base > fleet_cfg.service_radius_m + 1e-3:
+    if dist_from_base > fleet_cfg.service_radius_m + fleet_cfg.area_epsilon_m:
         raise OutOfServiceAreaError(
             f"Target ({report.lat:.5f}, {report.lon:.5f}) is {dist_from_base:.0f} m from base, "
             f"outside the {fleet_cfg.service_radius_m:.0f} m service area"
@@ -1363,7 +1552,7 @@ def enqueue_report(
     if existing is not None:
         return existing
 
-    open_tasks = [t for t in list_tasks(db) if t.status in (TaskStatus.queued, TaskStatus.dispatched)]
+    open_tasks = [t for t in list_tasks(db) if t.status in (*_PENDING, TaskStatus.dispatched)]
     nearby: list[tuple[float, InspectionTask]] = []
     for t in open_tasks:
         d = haversine_m((t.lat, t.lon), (report.lat, report.lon))
@@ -1374,6 +1563,7 @@ def enqueue_report(
         target_task = nearby[0][1]
         if report.id not in target_task.report_ids:
             target_task.report_ids.append(report.id)
+        target_task.priority = max(target_task.priority, report_priority(report))
         if target_task.status == TaskStatus.dispatched:
             report.status = ReportStatus.uav_dispatched
         save_task(db, target_task, commit=True)
@@ -1388,6 +1578,7 @@ def enqueue_report(
         created_at=t_now,
         queued_at=t_now,
         report_ids=[report.id],
+        priority=report_priority(report),
     )
     save_task(db, task, commit=not auto_dispatch)
     if auto_dispatch:
@@ -1405,6 +1596,7 @@ def enqueue_report(
     return task
 
 
+@_locked
 def cancel_task(
     db: Session,
     task_or_report_id: int,
@@ -1414,17 +1606,19 @@ def cancel_task(
     task = get_task(db, task_or_report_id) or get_task_for_report(db, task_or_report_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Inspection task {task_or_report_id} not found")
-    if task.status != TaskStatus.queued:
-        raise conflict(f"Task {task.task_id} is {task.status.value}; only a queued task can be cancelled")
+    if task.status not in _PENDING:
+        raise conflict(f"Task {task.task_id} is {task.status.value}; only a queued or held task can be cancelled")
     task.status = TaskStatus.cancelled
     task.decided_by = "monitor"
     task.failure_reason = reason
+    _clear_hold(task)
     save_task(db, task)
     _sync_task_report_statuses(db, task, ReportStatus.rejected, review_note=reason)
     db.commit()
     return task
 
 
+@_locked
 def recall_mission(
     db: Session,
     mission_id: int,
@@ -1436,8 +1630,12 @@ def recall_mission(
     sim_origin: datetime | None = None,
     fleet_cfg: FleetConfig = FLEET,
     energy_cfg: EnergyConfig = ENERGY,
+    code: str = "monitor_recall",
+    action: str = "recall",
 ) -> Mission:
-    """Monitor override: recall a flying drone, return it to base, and requeue/reassign its task (S7)."""
+    """Recall a flying drone, return it to base, and requeue/reassign its task (S7).
+
+    Called by the monitor (default) and by `safety.mid_flight_check` (`code` = the weather reason)."""
     t_now = _utc(now or now_utc())
     mission = get_or_404(db, Mission, mission_id, "Mission")
     if mission.state not in FLYING_STATES or mission.started_at is None:
@@ -1451,8 +1649,8 @@ def recall_mission(
         cfg=energy_cfg,
         **_live_flight_kwargs(m_start, gateway),
     )
-    elapsed_s = max(0.0, (t_now - _utc(mission.started_at)).total_seconds())
-    if elapsed_s >= est.duration_s:
+    elapsed_s = max(0.0, sim_elapsed_s(_utc(mission.started_at), t_now, energy_cfg))
+    if elapsed_s >= est.duration_s - energy_cfg.time_epsilon_s:
         raise conflict(f"Mission {mission_id} has already finished flying")
 
     base = (fleet_cfg.base_lat, fleet_cfg.base_lon, fleet_cfg.base_alt_m)
@@ -1474,10 +1672,21 @@ def recall_mission(
     mission.state = MissionState.failed
     mission.finished_at = t_now
     mission.flight_plan.decision_reason = reason
+    log_decision(
+        db,
+        action,
+        code,
+        f"{mission.flight_plan.drone_id} recalled: {reason}",
+        at=t_now,
+        drone_id=mission.flight_plan.drone_id,
+        report_id=mission.report_id,
+    )
 
-    requeued = _requeue_mission_task(db, mission, t_now, decided_by="monitor", reason=reason)
+    requeued = _requeue_mission_task(
+        db, mission, t_now, decided_by="monitor" if code == "monitor_recall" else "system", reason=reason
+    )
     if gateway is not None:
-        after_s = max(0.0, (_utc(t_now) - _utc(sim_origin)).total_seconds()) if sim_origin is not None else 0.0
+        after_s = max(0.0, sim_elapsed_s(_utc(sim_origin), _utc(t_now), energy_cfg)) if sim_origin is not None else 0.0
         for t in requeued:
             gateway.cancel_task_reservations(f"task-{t.task_id}", after_s=after_s)
     dispatch_tick(
@@ -1488,6 +1697,7 @@ def recall_mission(
         sim_origin=sim_origin,
         fleet_cfg=fleet_cfg,
         energy_cfg=energy_cfg,
+        weather_check=False,
     )
     db.commit()
     db.refresh(mission)

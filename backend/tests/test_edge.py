@@ -559,6 +559,7 @@ def test_concurrent_reads_run_one_pi_orbit_per_mission(monkeypatch, tmp_path: Pa
         with local() as db:
             mission = db.get(Mission, mission_id)
             assert mission.state == MissionState.done
+            dispatch_tick(db, now=t_done)  # closes the task of a mission a read finished
             assert get_task(db, task_id).status == TaskStatus.completed  # type: ignore[union-attr]
             stored = db.scalars(select(Detection).where(Detection.mission_id == mission_id)).all()
             assert len(stored) == THERMAL_EDGE.early_exit_min_hits
@@ -592,4 +593,5 @@ def test_held_orbit_claim_blocks_other_reads_and_stale_claim_is_taken_over(monke
             advance_mission(db, mission, t_done)
             assert mission.state == MissionState.done
             assert len(frames_seen) == THERMAL_EDGE.max_survey_frames  # clean site: no early exit
+            dispatch_tick(db, now=t_done)
             assert get_task(db, task_id).status == TaskStatus.completed  # type: ignore[union-attr]

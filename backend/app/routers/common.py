@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session, object_session
 
 from app.models import FLYING_STATES, Detection, Mission, MissionState, ReportStatus, UavTelemetry
 from app.schemas import TelemetryIn
-from config import MOCK, UAV
+from app.services.simclock import sim_elapsed_s
+from config import ENERGY, MOCK, UAV
 from sim.mock_flight import flight_duration_s, haversine_m, telemetry_at
 
 T = TypeVar("T")
@@ -65,7 +66,8 @@ def mission_duration_s(mission: Mission) -> float:
 
 
 def mission_elapsed_s(mission: Mission, now: datetime) -> float:
-    return seconds_between(mission.started_at, now) if mission.started_at else 0.0
+    """Simulated seconds since dispatch (wall-clock time x ENERGY.time_scale)."""
+    return sim_elapsed_s(mission.started_at, now, ENERGY) if mission.started_at else 0.0
 
 
 def simulated_sample(mission: Mission, elapsed_s: float) -> dict:

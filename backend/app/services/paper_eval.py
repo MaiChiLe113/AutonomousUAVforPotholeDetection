@@ -38,6 +38,7 @@ from app.services.dispatcher import (
     set_mission_edge_failure,
 )
 from app.services.fleet import get_mission_start, set_drone_offline
+from app.services.safety import set_weather_override
 from config import ENERGY, FLEET, MOCK, THERMAL_EDGE, UAV, EnergyConfig, FleetConfig, ThermalEdgeConfig
 from edge.thermal_model import GatewayQueueSimulator, ThermalParams, VisionCalibration
 from sim.energy import haversine_m, phase_drain_pct_per_s, phase_speed_mps
@@ -81,7 +82,7 @@ def solve_offline_milp(
     and per-sortie RTH battery reserve.
     """
     t0 = time.perf_counter()
-    ecfg = energy_cfg or replace(ENERGY, power_model="multirotor")
+    ecfg = replace(energy_cfg or replace(ENERGY, power_model="multirotor"), time_scale=1.0)
     m = len(arrivals)
     if m == 0:
         return MILPResult(0.0, 0.0, 0.0, 0.0, 0.0, True, "empty")
@@ -416,7 +417,8 @@ def run_paper_episode(
     report_arrivals: list[tuple[float, float, float]] | None = None,
 ) -> PaperEpisodeResult | tuple[PaperEpisodeResult, dict[str, Any]]:
     """Run a closed-loop episode with a seeded workload or an explicit (seconds, lat, lon) schedule."""
-    base_energy = energy_cfg or replace(ENERGY, power_model="multirotor")
+    # The episode clock is already simulated seconds, so the demo SIM_TIME_SCALE must not apply here.
+    base_energy = replace(energy_cfg or replace(ENERGY, power_model="multirotor"), time_scale=1.0)
     if downlink_ms is not None:
         base_energy = replace(base_energy, downlink_latency_ms=downlink_ms)
     params = thermal_params or ThermalParams(downlink_s=base_energy.downlink_latency_ms / 1000.0)
@@ -476,6 +478,7 @@ def run_paper_episode(
 
     with local() as db:
         db.info["fast_sim"] = True
+        set_weather_override(db, 0.0)  # episodes compare dispatch policies, not weather (as run_scenario)
         arrival_idx = 0
         cursor_s = 0.0
         last_arr_tick_s = -1.0

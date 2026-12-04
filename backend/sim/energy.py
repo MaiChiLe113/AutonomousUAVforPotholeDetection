@@ -136,11 +136,11 @@ def phase_power_watts(phase: str, speed_mps: float | None = None, cfg: EnergyCon
 
 
 def phase_drain_pct_per_s(phase: str, cfg: EnergyConfig = ENERGY) -> float:
-    """Battery drain rate (% per simulated second) including `cfg.safety_factor`."""
+    """Battery drain rate (% per simulated second) including `cfg.safety_factor` and the wind factor."""
+    wind_factor = 1.0 + cfg.wind_drain_per_mps * max(0.0, cfg.wind_mps)  # wind costs battery, not time
     if cfg.power_model == "multirotor":
         watts = phase_power_watts(phase, cfg=cfg)
-        return (watts / (cfg.battery_capacity_wh * 3600.0)) * 100.0 * cfg.safety_factor
-
+        return (watts / (cfg.battery_capacity_wh * 3600.0)) * 100.0 * cfg.safety_factor * wind_factor
     if phase in _CRUISE_PHASES:
         endurance_min = cfg.cruise_endurance_min
     elif phase in _HOVER_PHASES:
@@ -151,7 +151,7 @@ def phase_drain_pct_per_s(phase: str, cfg: EnergyConfig = ENERGY) -> float:
         raise ValueError(f"unknown flight phase {phase!r}")
     if not math.isfinite(endurance_min) or endurance_min <= 0:
         raise ValueError(f"endurance_min for phase {phase!r} must be positive (got {endurance_min})")
-    return (100.0 / (endurance_min * 60.0)) * cfg.safety_factor
+    return (100.0 / (endurance_min * 60.0)) * cfg.safety_factor * wind_factor
 
 
 # ---------------------------------------------------------------------------
